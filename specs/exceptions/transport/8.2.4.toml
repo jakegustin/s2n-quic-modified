@@ -1,0 +1,15 @@
+target = "https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4"
+
+[[exception]]
+quote = '''
+A value of
+three times the larger of the current PTO or the PTO for the new path
+(using kInitialRtt, as defined in [QUIC-RECOVERY]) is RECOMMENDED.
+'''
+reason = '''
+The text was updated in draft 34:
+A value of
+three times the larger of the current Probe Timeout (PTO) or the PTO
+for the new path (that is, using kInitialRtt as defined in
+[QUIC-RECOVERY]) is RECOMMENDED.
+'''

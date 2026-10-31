@@ -1,0 +1,40 @@
+target = "https://www.rfc-editor.org/rfc/rfc9001#section-6.3"
+
+[[TODO]]
+quote = '''
+Endpoints responding to an apparent key update MUST NOT generate a
+timing side-channel signal that might indicate that the Key Phase bit
+was invalid (see Section 9.5).
+'''
+tracking-issue = "318"
+feature = "Key update"
+
+[[TODO]]
+quote = '''
+An endpoint MAY
+generate new keys as part of packet processing, but this creates a
+timing signal that could be used by an attacker to learn when key
+updates happen and thus leak the value of the Key Phase bit.
+'''
+tracking-issue = "318"
+feature = "Key update"
+
+[[TODO]]
+quote = '''
+For a short period after a key
+update completes, up to the PTO, endpoints MAY defer generation of
+the next set of receive packet protection keys.  This allows
+endpoints to retain only two sets of receive keys; see Section 6.5.
+'''
+tracking-issue = "478"
+feature = "Key update"
+
+[[TODO]]
+quote = '''
+Once generated, the next set of packet protection keys SHOULD be
+retained, even if the packet that was received was subsequently
+discarded.
+'''
+tracking-issue = "478"
+feature = "Key update"
+

@@ -1,0 +1,9 @@
+target = "https://www.rfc-editor.org/rfc/rfc9002#section-7.8"
+
+[[TODO]]
+quote = '''
+A sender SHOULD NOT consider itself application limited if it
+would have fully utilized the congestion window without pacing delay.
+'''
+feature = "Packet pacing"
+tracking-issue = "146"

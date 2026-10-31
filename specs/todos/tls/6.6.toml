@@ -1,0 +1,19 @@
+target = "https://www.rfc-editor.org/rfc/rfc9001#section-6.6"
+
+[[TODO]]
+quote = '''
+If the total number of encrypted packets with the same key
+exceeds the confidentiality limit for the selected AEAD, the endpoint
+MUST stop using those keys.
+'''
+tracking-issue = "450"
+feature = "AEAD limits"
+
+[[TODO]]
+quote = '''
+Endpoints MUST initiate a key update
+before sending more protected packets than the confidentiality limit
+for the selected AEAD permits.
+'''
+tracking-issue = "450"
+feature = "AEAD limits"

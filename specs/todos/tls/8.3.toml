@@ -1,0 +1,10 @@
+target = "https://www.rfc-editor.org/rfc/rfc9001#section-8.3"
+
+[[TODO]]
+quote = '''
+A server MUST
+treat receipt of a CRYPTO frame in a 0-RTT packet as a connection
+error of type PROTOCOL_VIOLATION.
+'''
+tracking-issue = "326"
+feature = "0-RTT"
