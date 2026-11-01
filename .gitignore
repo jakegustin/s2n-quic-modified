@@ -3,6 +3,7 @@ build/
 corpus/
 crashes/
 target/
+/target-*/
 **/*.rs.bk
 Cargo.lock
 *.tar.gz

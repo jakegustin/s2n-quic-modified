@@ -137,6 +137,8 @@ pub mod header_crypto;
 pub mod initial;
 pub mod key;
 pub mod label;
+#[cfg(feature = "alloc")]
+pub mod offload;
 pub mod one_rtt;
 pub mod packet_protection;
 pub mod payload;

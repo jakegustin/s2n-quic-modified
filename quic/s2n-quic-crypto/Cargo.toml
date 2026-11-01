@@ -21,7 +21,7 @@ aws-lc-rs = { version = "1.12", features = ["prebuilt-nasm"] }
 cfg-if = "1"
 lazy_static = "1"
 s2n-codec = { version = "=0.91.0", path = "../../common/s2n-codec", default-features = false }
-s2n-quic-core = { version = "=0.91.0", path = "../s2n-quic-core", default-features = false }
+s2n-quic-core = { version = "=0.91.0", path = "../s2n-quic-core", default-features = false, features = ["alloc"] }
 zeroize = { version = "1", default-features = false, features = ["derive"] }
 
 [dev-dependencies]

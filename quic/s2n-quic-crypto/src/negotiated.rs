@@ -92,6 +92,52 @@ impl Key for KeyPair {
     }
 }
 
+/// crypto-offload: thread-safe copy of a [`KeyPair`]
+#[cfg(not(feature = "fips"))]
+pub struct OffloadKeyPair {
+    sealer: crate::cipher_suite::negotiated::NegotiatedOffload,
+    opener: crate::cipher_suite::negotiated::NegotiatedOffload,
+}
+
+#[cfg(not(feature = "fips"))]
+impl KeyPair {
+    pub fn offload(&self) -> OffloadKeyPair {
+        OffloadKeyPair {
+            sealer: self.sealer.offload(),
+            opener: self.opener.offload(),
+        }
+    }
+}
+
+#[cfg(not(feature = "fips"))]
+impl s2n_quic_core::crypto::offload::OffloadKey for OffloadKeyPair {
+    #[inline]
+    fn seal(
+        &self,
+        packet_number: u64,
+        header: &[u8],
+        payload: &mut [u8],
+    ) -> Result<(), packet_protection::Error> {
+        self.sealer.seal(packet_number, header, payload)
+    }
+
+    #[inline]
+    fn open(
+        &self,
+        packet_number: u64,
+        header: &[u8],
+        payload: &mut [u8],
+    ) -> Result<(), packet_protection::Error> {
+        self.opener.open(packet_number, header, payload)
+    }
+
+    #[inline]
+    fn tag_len(&self) -> usize {
+        // all supported cipher suites use a 16 byte tag
+        16
+    }
+}
+
 macro_rules! negotiated_crypto {
     ($name:ident, $header_key:ident) => {
         #[derive(Debug)]

@@ -11,9 +11,20 @@ impl crypto::OneRttKey for OneRttKey {
     fn derive_next_key(&self) -> Self {
         Self(self.0.update())
     }
+
+    #[cfg(not(feature = "fips"))]
+    #[inline]
+    fn offload_key(&self) -> Option<std::sync::Arc<dyn crypto::offload::OffloadKey>> {
+        Some(std::sync::Arc::new(self.0.offload()))
+    }
 }
 
-impl crypto::OneRttHeaderKey for OneRttHeaderKey {}
+impl crypto::OneRttHeaderKey for OneRttHeaderKey {
+    #[inline]
+    fn offload_header_key(&self) -> Option<std::sync::Arc<dyn crypto::offload::OffloadHeaderKey>> {
+        Some(std::sync::Arc::new(self.0.clone()))
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -111,5 +122,136 @@ mod tests {
                 assert_ne!(next_cipher_output, expected_cipher_output);
             }
         }
+    }
+}
+
+/// crypto-offload: the offload copies must produce and accept exactly the same bytes as the
+/// normal keys, for every cipher suite and across key updates.
+#[cfg(all(test, not(feature = "fips")))]
+mod offload_tests {
+    use super::*;
+    use crate::{aws_lc_aead as aead, hkdf, SecretPair};
+    use s2n_codec::{encoder::scatter, EncoderBuffer};
+    use s2n_quic_core::crypto::{HeaderKey, Key, OneRttHeaderKey as _, OneRttKey as _};
+
+    const HEADER: &[u8] = &[0x41, 1, 2, 3, 4, 5, 6, 7, 8, 0x12, 0x34];
+    const PAYLOAD_LEN: usize = 1200;
+    const TAG_LEN: usize = 16;
+
+    fn pairs(
+        algorithm: &'static aead::Algorithm,
+    ) -> (
+        (OneRttKey, OneRttHeaderKey),
+        (OneRttKey, OneRttHeaderKey),
+    ) {
+        let digest = if algorithm == &aead::AES_256_GCM {
+            hkdf::HKDF_SHA384
+        } else {
+            hkdf::HKDF_SHA256
+        };
+        let secrets = SecretPair {
+            server: hkdf::Prk::new_less_safe(digest, &[1u8; 48]),
+            client: hkdf::Prk::new_less_safe(digest, &[2u8; 48]),
+        };
+        let client = OneRttKey::new_client(algorithm, secrets.clone()).unwrap();
+        let server = OneRttKey::new_server(algorithm, secrets).unwrap();
+        (client, server)
+    }
+
+    fn cleartext() -> Vec<u8> {
+        (0..PAYLOAD_LEN).map(|i| i as u8).collect()
+    }
+
+    /// normal inline seal (what the endpoint does today)
+    fn seal_inline(key: &mut OneRttKey, pn: u64) -> Vec<u8> {
+        let mut buf = cleartext();
+        buf.resize(PAYLOAD_LEN + TAG_LEN, 0);
+        let mut encoder = EncoderBuffer::new(&mut buf);
+        encoder.advance_position(PAYLOAD_LEN);
+        let mut payload = scatter::Buffer::new(encoder);
+        key.encrypt(pn, HEADER, &mut payload).unwrap();
+        buf
+    }
+
+    fn seal_offload(key: &OneRttKey, pn: u64) -> Vec<u8> {
+        let offload = key.offload_key().unwrap();
+        let mut buf = cleartext();
+        buf.resize(PAYLOAD_LEN + TAG_LEN, 0);
+        offload.seal(pn, HEADER, &mut buf).unwrap();
+        buf
+    }
+
+    fn check(algorithm: &'static aead::Algorithm) {
+        let ((mut client, client_hk), (mut server, server_hk)) = pairs(algorithm);
+
+        for generation in 0..3 {
+            for pn in [0u64, 1, 1000, (1 << 40) + 7] {
+                // offload seal == inline seal, and the peer's normal key accepts it
+                let offload = seal_offload(&client, pn);
+                assert_eq!(offload, seal_inline(&mut client, pn), "gen {generation} pn {pn}");
+                let mut received = offload.clone();
+                server.decrypt(pn, HEADER, &mut received).unwrap();
+                assert_eq!(&received[..PAYLOAD_LEN], &cleartext()[..]);
+
+                // offload open accepts what the peer's normal key sealed
+                let mut sealed = seal_inline(&mut server, pn);
+                client
+                    .offload_key()
+                    .unwrap()
+                    .open(pn, HEADER, &mut sealed)
+                    .unwrap();
+                assert_eq!(&sealed[..PAYLOAD_LEN], &cleartext()[..]);
+
+                // tampering is detected
+                let mut tampered = seal_inline(&mut server, pn);
+                tampered[10] ^= 1;
+                assert!(client
+                    .offload_key()
+                    .unwrap()
+                    .open(pn, HEADER, &mut tampered)
+                    .is_err());
+                // wrong packet number is detected
+                let mut sealed = seal_inline(&mut server, pn);
+                assert!(client
+                    .offload_key()
+                    .unwrap()
+                    .open(pn + 1, HEADER, &mut sealed)
+                    .is_err());
+            }
+
+            client = client.derive_next_key();
+            server = server.derive_next_key();
+        }
+
+        // header protection: the shared header key gives the same masks
+        let sample = [0x5au8; 16];
+        let shared = client_hk.offload_header_key().unwrap();
+        assert_eq!(
+            shared.sealing_header_protection_mask(&sample),
+            client_hk.sealing_header_protection_mask(&sample)
+        );
+        assert_eq!(
+            shared.opening_header_protection_mask(&sample),
+            client_hk.opening_header_protection_mask(&sample)
+        );
+        assert_eq!(
+            shared.sealing_header_protection_mask(&sample),
+            server_hk.opening_header_protection_mask(&sample)
+        );
+    }
+
+    #[test]
+    fn offload_matches_inline_aes128() {
+        check(&aead::AES_128_GCM);
+    }
+
+    #[test]
+    fn offload_matches_inline_aes256() {
+        check(&aead::AES_256_GCM);
+    }
+
+    #[test]
+    fn offload_matches_inline_chacha20() {
+        check(&aead::CHACHA20_POLY1305);
     }
 }
