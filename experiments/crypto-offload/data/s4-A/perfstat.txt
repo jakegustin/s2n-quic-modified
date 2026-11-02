@@ -1,0 +1,13 @@
+# started on Sun Nov  1 17:40:21 2026
+
+
+ Performance counter stats for process id '126888':
+
+    24,257,321,350      cycles                                                      
+    45,956,901,874      instructions              #    1.89  insn per cycle         
+           158,203      cache-misses                                                
+               836      context-switches                                            
+                 0      cpu-migrations                                              
+
+       8.001439090 seconds time elapsed
+

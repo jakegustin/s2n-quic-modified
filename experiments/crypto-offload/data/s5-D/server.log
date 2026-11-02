@@ -1,0 +1,49 @@
+Server listening on port 44343
+s2n-quic io thread TX: started, cpu=Some(8)
+s2n-quic io thread RX: started, cpu=Some(6)
+crypto-offload TX: worker started, cpu=Some(9)
+crypto-offload RX: worker started, cpu=Some(5)
+Tx Rate	Rx Rate	Max Cwnd	Max Inflight	Lost Packets	Wakeups	Duration	Max RTT	Max SRTT	PTO Count	Max Pacing Rate	Max Delivery Rate
+0bps	0bps	0B	0B	0	2	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+crypto-offload tx: first packet sealed
+crypto-offload rx: first packet opened
+0bps	10.90Gbps	14.72kB	5.33kB	24	8821	26.049ms	333ms	333ms	0	0bps	0bps
+0bps	11.26Gbps	14.72kB	195B	0	18569	26.096ms	1.271ms	283.157µs	0	0bps	0bps
+crypto-offload rx: opened=2000003 failed=0
+0bps	11.28Gbps	14.72kB	194B	0	18168	25.998ms	538µs	236.17µs	0	0bps	0bps
+0bps	11.24Gbps	14.72kB	198B	0	14721	26.179ms	2.715ms	781.614µs	0	0bps	0bps
+crypto-offload rx: opened=4000066 failed=0
+0bps	11.29Gbps	14.72kB	201B	0	14029	26.181ms	760µs	348.444µs	0	0bps	0bps
+0bps	11.14Gbps	14.72kB	145B	0	14836	26.025ms	1.029ms	445.74µs	0	0bps	0bps
+crypto-offload rx: opened=6000011 failed=0
+0bps	11.15Gbps	14.72kB	193B	0	15407	26.181ms	719µs	267.903µs	0	0bps	0bps
+0bps	11.11Gbps	14.72kB	194B	0	14386	26.165ms	3.319ms	628.75µs	0	0bps	0bps
+crypto-offload rx: opened=8000029 failed=0
+0bps	11.12Gbps	14.72kB	196B	0	14565	26.201ms	543µs	256.357µs	0	0bps	0bps
+0bps	11.09Gbps	14.72kB	190B	0	14676	51.058293s	606µs	273.46µs	0	0bps	0bps
+crypto-offload rx: opened=10000018 failed=0
+0bps	11.22Gbps	14.72kB	194B	0	14442	26.183ms	649µs	297.557µs	0	0bps	0bps
+0bps	11.15Gbps	14.72kB	201B	0	16139	26.172ms	644µs	276.732µs	0	0bps	0bps
+crypto-offload rx: opened=12000019 failed=0
+0bps	11.22Gbps	14.72kB	180B	0	16350	26.073ms	619µs	244.718µs	0	0bps	0bps
+0bps	11.09Gbps	14.72kB	201B	0	15797	26.18ms	1.372ms	453.335µs	0	0bps	0bps
+crypto-offload rx: opened=14000048 failed=0
+0bps	11.38Gbps	14.72kB	174B	0	17661	26.025ms	639µs	302.996µs	0	0bps	0bps
+0bps	11.45Gbps	14.72kB	143B	0	17248	26.038ms	614µs	241.664µs	0	0bps	0bps
+crypto-offload rx: opened=16000046 failed=0
+0bps	11.42Gbps	14.72kB	201B	0	14540	26.192ms	553µs	315.215µs	0	0bps	0bps
+0bps	11.38Gbps	14.72kB	198B	0	15245	25.992ms	588µs	318.168µs	0	0bps	0bps
+0bps	3.65Gbps	14.72kB	143B	0	4543	0ns	479µs	270.845µs	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps

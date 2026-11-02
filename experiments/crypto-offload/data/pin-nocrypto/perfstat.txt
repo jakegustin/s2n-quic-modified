@@ -1,0 +1,13 @@
+# started on Sun Nov  1 11:08:07 2026
+
+
+ Performance counter stats for process id '70025':
+
+    23,360,533,368      cycles                                                      
+    36,597,391,238      instructions              #    1.57  insn per cycle         
+            81,276      cache-misses                                                
+            24,383      context-switches                                            
+                 0      cpu-migrations                                              
+
+       8.001453895 seconds time elapsed
+

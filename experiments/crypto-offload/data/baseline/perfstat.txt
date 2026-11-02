@@ -1,0 +1,13 @@
+# started on Sat Oct 31 20:29:17 2026
+
+
+ Performance counter stats for process id '33380':
+
+    24,411,200,189      cycles                                                      
+    44,695,758,380      instructions              #    1.83  insn per cycle         
+           442,892      cache-misses                                                
+             1,128      context-switches                                            
+                 0      cpu-migrations                                              
+
+       8.001480550 seconds time elapsed
+

@@ -1,0 +1,269 @@
+Server listening on port 44343
+s2n-quic io thread TX: started, cpu=Some(8)
+s2n-quic io thread RX: started, cpu=Some(6)
+Tx Rate	Rx Rate	Max Cwnd	Max Inflight	Lost Packets	Wakeups	Duration	Max RTT	Max SRTT	PTO Count	Max Pacing Rate	Max Delivery Rate
+0bps	0bps	0B	0B	0	2	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
+crypto-offload tx: first packet sealed
+crypto-offload rx: first packet opened
+crypto-offload rx: opened=100000 failed=0
+0bps	8.47Gbps	14.72kB	5.33kB	24	4023	299.999962s	333ms	333ms	0	0bps	0bps
+crypto-offload rx: opened=200000 failed=0
+crypto-offload rx: opened=300000 failed=0
+crypto-offload rx: opened=400000 failed=0
+crypto-offload rx: opened=500000 failed=0
+crypto-offload rx: opened=600000 failed=0
+crypto-offload rx: opened=700000 failed=0
+crypto-offload rx: opened=800000 failed=0
+crypto-offload rx: opened=900000 failed=0
+0bps	9.12Gbps	14.72kB	128B	0	18709	26.18ms	1.358ms	437.636µs	0	0bps	0bps
+crypto-offload rx: opened=1000000 failed=0
+crypto-offload rx: opened=1100000 failed=0
+crypto-offload rx: opened=1200000 failed=0
+crypto-offload rx: opened=1300000 failed=0
+crypto-offload rx: opened=1400000 failed=0
+crypto-offload rx: opened=1500000 failed=0
+crypto-offload rx: opened=1600000 failed=0
+crypto-offload rx: opened=1700000 failed=0
+0bps	9.14Gbps	14.72kB	198B	0	18739	26.155ms	1.248ms	413.557µs	0	0bps	0bps
+crypto-offload rx: opened=1800000 failed=0
+crypto-offload rx: opened=1900000 failed=0
+crypto-offload rx: opened=2000000 failed=0
+crypto-offload rx: opened=2100000 failed=0
+crypto-offload rx: opened=2200000 failed=0
+crypto-offload rx: opened=2300000 failed=0
+crypto-offload rx: opened=2400000 failed=0
+crypto-offload rx: opened=2500000 failed=0
+0bps	9.15Gbps	14.72kB	179B	0	18730	26.082ms	1.343ms	377.323µs	0	0bps	0bps
+crypto-offload rx: opened=2600000 failed=0
+crypto-offload rx: opened=2700000 failed=0
+crypto-offload rx: opened=2800000 failed=0
+crypto-offload rx: opened=2900000 failed=0
+crypto-offload rx: opened=3000000 failed=0
+crypto-offload rx: opened=3100000 failed=0
+crypto-offload rx: opened=3200000 failed=0
+crypto-offload rx: opened=3300000 failed=0
+0bps	9.08Gbps	14.72kB	194B	0	18591	26.124ms	1.338ms	445.59µs	0	0bps	0bps
+crypto-offload rx: opened=3400000 failed=0
+crypto-offload rx: opened=3500000 failed=0
+crypto-offload rx: opened=3600000 failed=0
+crypto-offload rx: opened=3700000 failed=0
+crypto-offload rx: opened=3800000 failed=0
+crypto-offload rx: opened=3900000 failed=0
+crypto-offload rx: opened=4000000 failed=0
+crypto-offload rx: opened=4100000 failed=0
+0bps	9.02Gbps	14.72kB	999B	0	19535	26.204ms	1.771ms	572.341µs	0	0bps	0bps
+crypto-offload rx: opened=4200000 failed=0
+crypto-offload rx: opened=4300000 failed=0
+crypto-offload rx: opened=4400000 failed=0
+crypto-offload rx: opened=4500000 failed=0
+crypto-offload rx: opened=4600000 failed=0
+crypto-offload rx: opened=4700000 failed=0
+crypto-offload rx: opened=4800000 failed=0
+crypto-offload rx: opened=4900000 failed=0
+0bps	9.13Gbps	14.72kB	175B	0	18800	299.999962s	1.369ms	445.761µs	0	0bps	0bps
+crypto-offload rx: opened=5000000 failed=0
+crypto-offload rx: opened=5100000 failed=0
+crypto-offload rx: opened=5200000 failed=0
+crypto-offload rx: opened=5300000 failed=0
+crypto-offload rx: opened=5400000 failed=0
+crypto-offload rx: opened=5500000 failed=0
+crypto-offload rx: opened=5600000 failed=0
+crypto-offload rx: opened=5700000 failed=0
+0bps	9.17Gbps	14.72kB	141B	0	18616	26.037ms	1.417ms	464.087µs	0	0bps	0bps
+crypto-offload rx: opened=5800000 failed=0
+crypto-offload rx: opened=5900000 failed=0
+crypto-offload rx: opened=6000000 failed=0
+crypto-offload rx: opened=6100000 failed=0
+crypto-offload rx: opened=6200000 failed=0
+crypto-offload rx: opened=6300000 failed=0
+crypto-offload rx: opened=6400000 failed=0
+crypto-offload rx: opened=6500000 failed=0
+0bps	9.22Gbps	14.72kB	212B	0	18689	26.178ms	1.445ms	463.829µs	0	0bps	0bps
+crypto-offload rx: opened=6600000 failed=0
+crypto-offload rx: opened=6700000 failed=0
+crypto-offload rx: opened=6800000 failed=0
+crypto-offload rx: opened=6900000 failed=0
+crypto-offload rx: opened=7000000 failed=0
+crypto-offload rx: opened=7100000 failed=0
+crypto-offload rx: opened=7200000 failed=0
+crypto-offload rx: opened=7300000 failed=0
+0bps	9.15Gbps	14.72kB	560B	0	18807	59.538095s	1.149ms	403.645µs	0	0bps	0bps
+crypto-offload rx: opened=7400000 failed=0
+crypto-offload rx: opened=7500000 failed=0
+crypto-offload rx: opened=7600000 failed=0
+crypto-offload rx: opened=7700000 failed=0
+crypto-offload rx: opened=7800000 failed=0
+crypto-offload rx: opened=7900000 failed=0
+crypto-offload rx: opened=8000000 failed=0
+crypto-offload rx: opened=8100000 failed=0
+0bps	9.17Gbps	14.72kB	248B	0	18029	58.537012s	1.924ms	464.116µs	0	0bps	0bps
+crypto-offload rx: opened=8200000 failed=0
+crypto-offload rx: opened=8300000 failed=0
+crypto-offload rx: opened=8400000 failed=0
+crypto-offload rx: opened=8500000 failed=0
+crypto-offload rx: opened=8600000 failed=0
+crypto-offload rx: opened=8700000 failed=0
+crypto-offload rx: opened=8800000 failed=0
+crypto-offload rx: opened=8900000 failed=0
+0bps	9.14Gbps	14.72kB	130B	0	18093	26.112ms	2.725ms	589.936µs	0	0bps	0bps
+crypto-offload rx: opened=9000000 failed=0
+crypto-offload rx: opened=9100000 failed=0
+crypto-offload rx: opened=9200000 failed=0
+crypto-offload rx: opened=9300000 failed=0
+crypto-offload rx: opened=9400000 failed=0
+crypto-offload rx: opened=9500000 failed=0
+crypto-offload rx: opened=9600000 failed=0
+crypto-offload rx: opened=9700000 failed=0
+0bps	9.19Gbps	14.72kB	138B	0	18083	26.156ms	1.539ms	486.764µs	0	0bps	0bps
+crypto-offload rx: opened=9800000 failed=0
+crypto-offload rx: opened=9900000 failed=0
+crypto-offload rx: opened=10000000 failed=0
+crypto-offload rx: opened=10100000 failed=0
+crypto-offload rx: opened=10200000 failed=0
+crypto-offload rx: opened=10300000 failed=0
+crypto-offload rx: opened=10400000 failed=0
+crypto-offload rx: opened=10500000 failed=0
+crypto-offload rx: opened=10600000 failed=0
+0bps	9.22Gbps	14.72kB	194B	0	18152	26.049ms	2.374ms	445.711µs	0	0bps	0bps
+crypto-offload rx: opened=10700000 failed=0
+crypto-offload rx: opened=10800000 failed=0
+crypto-offload rx: opened=10900000 failed=0
+crypto-offload rx: opened=11000000 failed=0
+crypto-offload rx: opened=11100000 failed=0
+crypto-offload rx: opened=11200000 failed=0
+crypto-offload rx: opened=11300000 failed=0
+crypto-offload rx: opened=11400000 failed=0
+0bps	9.19Gbps	14.72kB	248B	0	18278	54.533082s	1.653ms	516.534µs	0	0bps	0bps
+crypto-offload rx: opened=11500000 failed=0
+crypto-offload rx: opened=11600000 failed=0
+crypto-offload rx: opened=11700000 failed=0
+crypto-offload rx: opened=11800000 failed=0
+crypto-offload rx: opened=11900000 failed=0
+crypto-offload rx: opened=12000000 failed=0
+crypto-offload rx: opened=12100000 failed=0
+crypto-offload rx: opened=12200000 failed=0
+0bps	9.17Gbps	14.72kB	250B	0	18216	26.058ms	1.3ms	414.492µs	0	0bps	0bps
+crypto-offload rx: opened=12300000 failed=0
+crypto-offload rx: opened=12400000 failed=0
+crypto-offload rx: opened=12500000 failed=0
+crypto-offload rx: opened=12600000 failed=0
+crypto-offload rx: opened=12700000 failed=0
+crypto-offload rx: opened=12800000 failed=0
+crypto-offload rx: opened=12900000 failed=0
+crypto-offload rx: opened=13000000 failed=0
+0bps	9.20Gbps	14.72kB	902B	0	18526	26.028ms	2.605ms	740.612µs	0	0bps	0bps
+crypto-offload rx: opened=13100000 failed=0
+crypto-offload rx: opened=13200000 failed=0
+crypto-offload rx: opened=13300000 failed=0
+crypto-offload rx: opened=13400000 failed=0
+crypto-offload rx: opened=13500000 failed=0
+crypto-offload rx: opened=13600000 failed=0
+crypto-offload rx: opened=13700000 failed=0
+crypto-offload rx: opened=13800000 failed=0
+0bps	9.27Gbps	14.72kB	132B	0	18231	26.128ms	1.545ms	481.951µs	0	0bps	0bps
+crypto-offload rx: opened=13900000 failed=0
+crypto-offload rx: opened=14000000 failed=0
+crypto-offload rx: opened=14100000 failed=0
+crypto-offload rx: opened=14200000 failed=0
+crypto-offload rx: opened=14300000 failed=0
+crypto-offload rx: opened=14400000 failed=0
+crypto-offload rx: opened=14500000 failed=0
+crypto-offload rx: opened=14600000 failed=0
+0bps	9.16Gbps	14.72kB	244B	0	18306	26.167ms	1.3ms	411.671µs	0	0bps	0bps
+crypto-offload rx: opened=14700000 failed=0
+crypto-offload rx: opened=14800000 failed=0
+crypto-offload rx: opened=14900000 failed=0
+crypto-offload rx: opened=15000000 failed=0
+crypto-offload rx: opened=15100000 failed=0
+crypto-offload rx: opened=15200000 failed=0
+crypto-offload rx: opened=15300000 failed=0
+crypto-offload rx: opened=15400000 failed=0
+0bps	9.22Gbps	14.72kB	254B	0	18195	26.11ms	1.203ms	410.951µs	0	0bps	0bps
+crypto-offload rx: opened=15500000 failed=0
+crypto-offload rx: opened=15600000 failed=0
+crypto-offload rx: opened=15700000 failed=0
+crypto-offload rx: opened=15800000 failed=0
+crypto-offload rx: opened=15900000 failed=0
+crypto-offload rx: opened=16000000 failed=0
+crypto-offload rx: opened=16100000 failed=0
+crypto-offload rx: opened=16200000 failed=0
+0bps	9.20Gbps	14.72kB	141B	0	18304	26.16ms	2.147ms	638.086µs	0	0bps	0bps
+crypto-offload rx: opened=16300000 failed=0
+crypto-offload rx: opened=16400000 failed=0
+crypto-offload rx: opened=16500000 failed=0
+crypto-offload rx: opened=16600000 failed=0
+crypto-offload rx: opened=16700000 failed=0
+crypto-offload rx: opened=16800000 failed=0
+crypto-offload rx: opened=16900000 failed=0
+crypto-offload rx: opened=17000000 failed=0
+0bps	9.05Gbps	14.72kB	191B	0	18074	47.526103s	1.424ms	439.306µs	0	0bps	0bps
+crypto-offload rx: opened=17100000 failed=0
+crypto-offload rx: opened=17200000 failed=0
+crypto-offload rx: opened=17300000 failed=0
+crypto-offload rx: opened=17400000 failed=0
+crypto-offload rx: opened=17500000 failed=0
+0bps	5.42Gbps	14.72kB	250B	0	10866	0ns	1.55ms	404.492µs	0	0bps	0bps
+0bps	0bps	0B	0B	0	0	0ns	0ns	0ns	0	0bps	0bps
