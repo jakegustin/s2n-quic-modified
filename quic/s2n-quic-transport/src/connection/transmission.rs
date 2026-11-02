@@ -31,6 +31,11 @@ pub struct ConnectionTransmissionContext<'a, 'sub, Config: endpoint::Config> {
     pub random_generator: &'a mut Config::RandomGenerator,
     pub publisher: &'a mut event::ConnectionPublisherSubscriber<'sub, Config::EventSubscriber>,
     pub packet_interceptor: &'a mut Config::PacketInterceptor,
+    /// crypto-offload (input to the application space): the 1-RTT packet would be the first
+    /// packet in its datagram, so its sealing may be deferred to the TX socket task
+    pub offload_eligible: bool,
+    /// crypto-offload (output): the datagram just written holds a deferred (cleartext) packet
+    pub offload_sealed: bool,
 }
 
 impl<Config: endpoint::Config> ConnectionTransmissionContext<'_, '_, Config> {
@@ -104,11 +109,17 @@ impl<Config: endpoint::Config> tx::Message for ConnectionTransmission<'_, '_, Co
     }
 
     #[inline]
+    fn offload_seal(&self) -> bool {
+        self.context.offload_sealed
+    }
+
+    #[inline]
     fn write_payload(
         &mut self,
         buffer: tx::PayloadBuffer,
         gso_offset: usize,
     ) -> Result<usize, tx::Error> {
+        self.context.offload_sealed = false;
         let space_manager = &mut self.space_manager;
         let buffer = unsafe {
             // the WriterContext has its own checks for buffer capacity so convert `buffer` into a
@@ -364,6 +375,13 @@ impl<Config: endpoint::Config> tx::Message for ConnectionTransmission<'_, '_, Co
                 if !path.is_validated() && path.has_transmission_interest() {
                     self.context.min_packet_len = Some(encoder.capacity());
                 }
+
+                // crypto-offload: only a packet that starts the datagram may be deferred, so
+                // the TX task can treat the whole datagram as one short packet. Packet
+                // interceptors would see cleartext, so offload requires them to be disabled.
+                self.context.offload_eligible = encoder.capacity() == initial_capacity
+                    && core::any::TypeId::of::<Config::PacketInterceptor>()
+                        == core::any::TypeId::of::<s2n_quic_core::packet::interceptor::Disabled>();
 
                 match space.on_transmit(
                     &mut self.context,

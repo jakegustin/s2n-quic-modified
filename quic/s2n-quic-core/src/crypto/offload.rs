@@ -51,6 +51,45 @@ pub trait OffloadHeaderKey: HeaderKey + Sync {}
 
 impl<T: HeaderKey + Sync> OffloadHeaderKey for T {}
 
+/// Per-packet information the protocol thread leaves for the TX crypto stage.
+///
+/// It is written into the packet's (not yet computed) authentication tag, so it travels with
+/// the packet through the ring and needs no side storage. Sealing overwrites it with the
+/// real tag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TxMeta {
+    /// Full packet number, used for the nonce
+    pub packet_number: u64,
+    /// Key generation the packet was built for (checked against the registry)
+    pub generation: u16,
+    /// Length of the header up to, but not including, the packet number
+    pub header_len: u8,
+}
+
+impl TxMeta {
+    /// Bytes used inside the tag area
+    pub const LEN: usize = 11;
+
+    #[inline]
+    pub fn encode(&self, tag_area: &mut [u8]) {
+        tag_area[..8].copy_from_slice(&self.packet_number.to_be_bytes());
+        tag_area[8..10].copy_from_slice(&self.generation.to_be_bytes());
+        tag_area[10] = self.header_len;
+        tag_area[Self::LEN..].fill(0);
+    }
+
+    #[inline]
+    pub fn decode(tag_area: &[u8]) -> Self {
+        let mut pn = [0u8; 8];
+        pn.copy_from_slice(&tag_area[..8]);
+        Self {
+            packet_number: u64::from_be_bytes(pn),
+            generation: u16::from_be_bytes([tag_area[8], tag_area[9]]),
+            header_len: tag_area[10],
+        }
+    }
+}
+
 #[cfg(feature = "std")]
 pub use registry::*;
 
@@ -59,7 +98,7 @@ mod registry {
     use super::*;
     use crate::packet::KeyPhase;
     use std::sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex, OnceLock,
     };
 
@@ -103,6 +142,10 @@ mod registry {
         version: AtomicU64,
         next_owner: AtomicU64,
         slot: Mutex<Option<Arc<Snapshot>>>,
+        /// Set by the platform's TX socket task when it is able to seal deferred packets.
+        /// The endpoint only defers sealing while this is set, so a platform without offload
+        /// support can never put a cleartext packet on the wire.
+        tx_ready: AtomicBool,
     }
 
     impl Default for Registry {
@@ -117,6 +160,7 @@ mod registry {
                 version: AtomicU64::new(0),
                 next_owner: AtomicU64::new(1),
                 slot: Mutex::new(None),
+                tx_ready: AtomicBool::new(false),
             }
         }
 
@@ -152,6 +196,17 @@ mod registry {
                 registry: self,
                 owner,
             })
+        }
+
+        /// Called by a TX socket task that seals deferred packets (see [`seal_short_packet`])
+        pub fn set_tx_ready(&self, ready: bool) {
+            self.tx_ready.store(ready, Ordering::Release);
+        }
+
+        /// Returns `true` if a TX socket task will seal deferred packets
+        #[inline]
+        pub fn is_tx_ready(&self) -> bool {
+            self.tx_ready.load(Ordering::Acquire)
         }
 
         /// Creates a reader for a crypto/IO thread
@@ -240,6 +295,95 @@ mod registry {
             }
             self.snapshot.as_deref()
         }
+    }
+
+    /// Why a deferred packet could not be sealed
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum SealError {
+        /// No connection is registered (e.g. it closed while packets were queued)
+        NoKeys,
+        /// The key for the packet's phase is missing or has another generation
+        KeyMismatch,
+        /// The packet is too short or its metadata is inconsistent
+        Malformed,
+        /// The AEAD failed
+        Crypto,
+    }
+
+    const SHORT_HEADER_MASK: u8 = 0x1f;
+    const KEY_PHASE_BIT: u8 = 0x04;
+    const PN_LEN_MASK: u8 = 0x03;
+    const PN_SAMPLE_OFFSET: usize = 4;
+
+    /// Seals and header-protects one deferred short-header packet in place.
+    ///
+    /// `packet` is exactly one datagram (one GSO segment) holding one cleartext short packet whose
+    /// last `tag_len` bytes carry a [`TxMeta`]. The result is byte-for-byte what the inline path
+    /// (`crypto::encrypt` + `crypto::protect`) produces.
+    ///
+    /// On error the packet is left unchanged; the caller must not send it as is (see [`poison`]).
+    pub fn seal_short_packet(snapshot: &Snapshot, packet: &mut [u8]) -> Result<(), SealError> {
+        let first = *packet.first().ok_or(SealError::Malformed)?;
+        let phase = if first & KEY_PHASE_BIT == 0 {
+            KeyPhase::Zero
+        } else {
+            KeyPhase::One
+        };
+        let phase_key = snapshot.key(phase).ok_or(SealError::KeyMismatch)?;
+        let tag_len = phase_key.key.tag_len();
+
+        let len = packet.len();
+        let meta_offset = len.checked_sub(tag_len).ok_or(SealError::Malformed)?;
+        if tag_len < TxMeta::LEN {
+            return Err(SealError::Malformed);
+        }
+        let meta = TxMeta::decode(&packet[meta_offset..]);
+
+        if meta.generation != phase_key.generation {
+            return Err(SealError::KeyMismatch);
+        }
+
+        let header_len = meta.header_len as usize;
+        let pn_len = (first & PN_LEN_MASK) as usize + 1;
+        let header_with_pn_len = header_len + pn_len;
+        let sample_len = snapshot.header_key.sealing_sample_len();
+        let sample_offset = header_len + PN_SAMPLE_OFFSET;
+
+        if header_with_pn_len > meta_offset || sample_offset + sample_len > len {
+            return Err(SealError::Malformed);
+        }
+
+        // AEAD seal; the tag replaces the metadata
+        {
+            let (header, payload) = packet.split_at_mut(header_with_pn_len);
+            phase_key
+                .key
+                .seal(meta.packet_number, header, payload)
+                .map_err(|_| SealError::Crypto)?;
+        }
+
+        // header protection (RFC 9001 section 5.4.1)
+        let mask = snapshot
+            .header_key
+            .sealing_header_protection_mask(&packet[sample_offset..sample_offset + sample_len]);
+        packet[0] ^= mask[0] & SHORT_HEADER_MASK;
+        for (byte, mask) in packet[header_len..header_with_pn_len]
+            .iter_mut()
+            .zip(&mask[1..])
+        {
+            *byte ^= mask;
+        }
+
+        Ok(())
+    }
+
+    /// Overwrites a packet that could not be sealed, so its cleartext never reaches the wire.
+    ///
+    /// An all-zero datagram has the "fixed bit" cleared and is discarded by any QUIC receiver; the
+    /// loss is then repaired by normal retransmission.
+    #[inline]
+    pub fn poison(packet: &mut [u8]) {
+        packet.fill(0);
     }
 
     #[cfg(test)]

@@ -264,6 +264,15 @@ impl<T: Message> TxQueue<'_, T> {
             return Err(tx::Error::EmptyPayload);
         }
 
+        // crypto-offload: mark this segment for sealing by the TX socket task
+        if message.offload_seal() {
+            let meta = prev_message.offload_meta();
+            debug_assert!(meta.is_some(), "offload requires message metadata support");
+            if let Some(meta) = meta {
+                meta.mask |= 1u64 << gso.count;
+            }
+        }
+
         unsafe {
             debug_assert!(
                 gso.size >= size,

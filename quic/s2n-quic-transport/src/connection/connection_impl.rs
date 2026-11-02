@@ -275,6 +275,8 @@ macro_rules! transmission_context {
             random_generator: $random_generator,
             publisher: &mut $self.event_context.publisher($timestamp, $subscriber),
             packet_interceptor: $packet_interceptor,
+            offload_eligible: false,
+            offload_sealed: false,
         }
     }};
 }
@@ -600,6 +602,8 @@ impl<Config: endpoint::Config> ConnectionImpl<Config> {
                         random_generator,
                         publisher: &mut self.event_context.publisher(timestamp, subscriber),
                         packet_interceptor,
+                        offload_eligible: false,
+                        offload_sealed: false,
                     },
                     space_manager: &mut self.space_manager,
                 })

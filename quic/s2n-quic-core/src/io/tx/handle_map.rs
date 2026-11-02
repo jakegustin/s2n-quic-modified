@@ -161,6 +161,11 @@ where
     ) -> Result<usize, tx::Error> {
         self.inner.write_payload(buffer, gso_offset)
     }
+
+    #[inline]
+    fn offload_seal(&self) -> bool {
+        self.inner.offload_seal()
+    }
 }
 
 #[cfg(test)]

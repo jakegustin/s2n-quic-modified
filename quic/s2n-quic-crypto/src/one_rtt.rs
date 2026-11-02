@@ -132,6 +132,7 @@ mod offload_tests {
     use super::*;
     use crate::{aws_lc_aead as aead, hkdf, SecretPair};
     use s2n_codec::{encoder::scatter, EncoderBuffer};
+    use s2n_codec::Encoder as _;
     use s2n_quic_core::crypto::{HeaderKey, Key, OneRttHeaderKey as _, OneRttKey as _};
 
     const HEADER: &[u8] = &[0x41, 1, 2, 3, 4, 5, 6, 7, 8, 0x12, 0x34];
@@ -238,6 +239,136 @@ mod offload_tests {
             shared.sealing_header_protection_mask(&sample),
             server_hk.opening_header_protection_mask(&sample)
         );
+    }
+
+    /// Step 2: a packet encoded with deferred sealing and then sealed by the TX stage
+    /// (`seal_short_packet`) must equal the packet the inline encoder produces.
+    fn check_deferred_packet(algorithm: &'static aead::Algorithm) {
+        use s2n_quic_core::{
+            crypto::offload::{seal_short_packet, PhaseKey, Registry},
+            packet::{
+                encoding::{DeferredSeal, PacketEncoder},
+                number::PacketNumberSpace,
+                short::{Short, SpinBit},
+                KeyPhase,
+            },
+            varint::VarInt,
+        };
+
+        let ((key0, header_key), _) = pairs(algorithm);
+        let key1 = key0.derive_next_key();
+        let dcid = [7u8; 8];
+        let payload: Vec<u8> = (0..1100u32).map(|i| (i * 7) as u8).collect();
+
+        let registry: &'static Registry = Box::leak(Box::new(Registry::new()));
+        let _handle = registry
+            .register(
+                header_key.offload_header_key().unwrap(),
+                [
+                    Some(PhaseKey {
+                        generation: 0,
+                        key: key0.offload_key().unwrap(),
+                    }),
+                    Some(PhaseKey {
+                        generation: 1,
+                        key: key1.offload_key().unwrap(),
+                    }),
+                ],
+            )
+            .unwrap();
+        let mut reader = registry.reader();
+
+        let mut keys = [key0, key1];
+
+        // packet numbers far from the largest acked give 1..4 byte truncated packet numbers
+        for (pn, largest_acked) in [(5u32, 0u32), (300, 10), (70_000, 100), (20_000_000, 1)] {
+            for (phase, generation) in [(KeyPhase::Zero, 0u16), (KeyPhase::One, 1)] {
+                let packet = || Short {
+                    spin_bit: SpinBit::Zero,
+                    key_phase: phase,
+                    destination_connection_id: &dcid[..],
+                    packet_number: PacketNumberSpace::ApplicationData
+                        .new_packet_number(VarInt::from_u32(pn)),
+                    payload: &payload[..],
+                };
+                let largest =
+                    PacketNumberSpace::ApplicationData.new_packet_number(VarInt::from_u32(largest_acked));
+                let key = &mut keys[phase as u8 as usize];
+
+                let mut inline = vec![0u8; 1500];
+                let inline_len = {
+                    let (_, remaining) = packet()
+                        .encode_packet(key, &header_key, largest, None, EncoderBuffer::new(&mut inline))
+                        .unwrap();
+                    1500 - remaining.capacity()
+                };
+
+                let mut deferred = vec![0u8; 1500];
+                let deferred_len = {
+                    let (_, remaining) = packet()
+                        .encode_packet_with(
+                            key,
+                            &header_key,
+                            largest,
+                            None,
+                            EncoderBuffer::new(&mut deferred),
+                            Some(DeferredSeal { generation }),
+                        )
+                        .unwrap();
+                    1500 - remaining.capacity()
+                };
+
+                assert_eq!(inline_len, deferred_len);
+                // the deferred packet must not already look like the sealed one
+                assert_ne!(inline[..inline_len], deferred[..deferred_len]);
+
+                let snapshot = reader.snapshot().unwrap();
+                seal_short_packet(snapshot, &mut deferred[..deferred_len]).unwrap();
+                assert_eq!(
+                    inline[..inline_len],
+                    deferred[..deferred_len],
+                    "pn {pn} largest_acked {largest_acked} phase {phase:?}"
+                );
+            }
+        }
+
+        // a packet built for a generation the registry doesn't hold is refused
+        let mut deferred = vec![0u8; 1500];
+        let len = {
+            let (_, remaining) = Short {
+                spin_bit: SpinBit::Zero,
+                key_phase: KeyPhase::Zero,
+                destination_connection_id: &dcid[..],
+                packet_number: PacketNumberSpace::ApplicationData.new_packet_number(VarInt::from_u32(9)),
+                payload: &payload[..],
+            }
+            .encode_packet_with(
+                &mut keys[0],
+                &header_key,
+                PacketNumberSpace::ApplicationData.new_packet_number(VarInt::from_u32(0)),
+                None,
+                EncoderBuffer::new(&mut deferred),
+                Some(DeferredSeal { generation: 2 }),
+            )
+            .unwrap();
+            1500 - remaining.capacity()
+        };
+        assert!(seal_short_packet(reader.snapshot().unwrap(), &mut deferred[..len]).is_err());
+    }
+
+    #[test]
+    fn deferred_packet_matches_inline_aes128() {
+        check_deferred_packet(&aead::AES_128_GCM);
+    }
+
+    #[test]
+    fn deferred_packet_matches_inline_aes256() {
+        check_deferred_packet(&aead::AES_256_GCM);
+    }
+
+    #[test]
+    fn deferred_packet_matches_inline_chacha20() {
+        check_deferred_packet(&aead::CHACHA20_POLY1305);
     }
 
     #[test]

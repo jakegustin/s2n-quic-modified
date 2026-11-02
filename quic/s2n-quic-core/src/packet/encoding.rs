@@ -99,6 +99,13 @@ impl<'a> PacketEncodingError<'a> {
     }
 }
 
+/// crypto-offload: request to leave a packet's sealing to the TX socket task
+#[derive(Clone, Copy, Debug)]
+pub struct DeferredSeal {
+    /// Generation of the key the packet will be sealed with
+    pub generation: u16,
+}
+
 pub trait PacketEncoder<K: CryptoKey, H: HeaderKey, Payload: PacketPayloadEncoder>: Sized {
     type PayloadLenCursor: PacketPayloadLenCursor;
 
@@ -112,13 +119,36 @@ pub trait PacketEncoder<K: CryptoKey, H: HeaderKey, Payload: PacketPayloadEncode
     fn packet_number(&self) -> PacketNumber;
 
     // Encodes, encrypts, and header-protects a packet into a buffer
+    #[inline]
     fn encode_packet<'a>(
+        self,
+        key: &mut K,
+        header_key: &H,
+        largest_acknowledged_packet_number: PacketNumber,
+        min_packet_len: Option<usize>,
+        buffer: EncoderBuffer<'a>,
+    ) -> Result<(ProtectedPayload<'a>, EncoderBuffer<'a>), PacketEncodingError<'a>> {
+        self.encode_packet_with(
+            key,
+            header_key,
+            largest_acknowledged_packet_number,
+            min_packet_len,
+            buffer,
+            None,
+        )
+    }
+
+    /// Same as [`Self::encode_packet`], but with `deferred` set the packet is left as cleartext
+    /// for the TX socket task to seal (crypto-offload). The tag space then holds a
+    /// [`crate::crypto::offload::TxMeta`] and the returned payload is NOT protected.
+    fn encode_packet_with<'a>(
         mut self,
         key: &mut K,
         header_key: &H,
         largest_acknowledged_packet_number: PacketNumber,
         min_packet_len: Option<usize>,
         mut buffer: EncoderBuffer<'a>,
+        deferred: Option<DeferredSeal>,
     ) -> Result<(ProtectedPayload<'a>, EncoderBuffer<'a>), PacketEncodingError<'a>> {
         let packet_number = self.packet_number();
 
@@ -267,6 +297,35 @@ pub trait PacketEncoder<K: CryptoKey, H: HeaderKey, Payload: PacketPayloadEncode
         // buffer with the option extra bytes at the end.
         buffer.advance_position(inline_len);
         let buffer = scatter::Buffer::new_with_extra(buffer, extra);
+
+        #[cfg(feature = "alloc")]
+        if let Some(deferred) = deferred {
+            let mut buffer = buffer;
+            // copy any stream bytes held outside the buffer into it; the TX thread can't
+            // reach the stream's send buffer
+            buffer.flatten();
+            let (mut buffer, extra) = buffer.into_inner();
+            debug_assert!(extra.is_none());
+
+            let tag_len = key.tag_len();
+            let meta_offset = buffer.len();
+            buffer.write_repeated(tag_len, 0);
+            let (packet, remaining) = buffer.split_off();
+
+            crate::crypto::offload::TxMeta {
+                packet_number: packet_number.as_crypto_nonce(),
+                generation: deferred.generation,
+                header_len: header_len as u8,
+            }
+            .encode(&mut packet[meta_offset..]);
+
+            return Ok((
+                ProtectedPayload::new(header_len, packet),
+                EncoderBuffer::new(remaining),
+            ));
+        }
+        #[cfg(not(feature = "alloc"))]
+        debug_assert!(deferred.is_none());
 
         // Encrypt the written payload. Note that the tag is appended to the
         // buffer in the `encrypt` function.

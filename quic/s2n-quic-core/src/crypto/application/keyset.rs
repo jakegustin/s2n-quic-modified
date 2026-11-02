@@ -67,6 +67,13 @@ pub struct KeySet<K> {
 
     /// The highest packet number observed in the current key phase.
     highest_packet_number: Option<PacketNumber>,
+
+    /// crypto-offload: key-update generation of the key stored for each phase
+    generations: [u16; 2],
+
+    /// crypto-offload: present while this connection's keys are registered for offload
+    #[cfg(feature = "std")]
+    offload: Option<crate::crypto::offload::Handle>,
 }
 
 impl<K: OneRttKey> KeySet<K> {
@@ -102,6 +109,60 @@ impl<K: OneRttKey> KeySet<K> {
             limits,
             lowest_packet_number: None,
             highest_packet_number: None,
+            generations: [0, 1],
+            #[cfg(feature = "std")]
+            offload: None,
+        }
+    }
+
+    /// crypto-offload: registers thread-safe copies of this connection's keys, if offload is
+    /// enabled (`S2N_QUIC_CRYPTO_OFFLOAD=1`), the provider supports it, and no other connection
+    /// is registered. Returns `true` if the keys were registered.
+    #[cfg(feature = "std")]
+    pub fn enable_offload(
+        &mut self,
+        header_key: Option<std::sync::Arc<dyn crate::crypto::offload::OffloadHeaderKey>>,
+    ) -> bool {
+        use crate::crypto::offload::{self, PhaseKey, Registry};
+
+        if self.offload.is_some() || !offload::is_enabled() {
+            return self.offload.is_some();
+        }
+        let Some(header_key) = header_key else {
+            return false;
+        };
+
+        let mut keys: [Option<PhaseKey>; 2] = [None, None];
+        for phase in [KeyPhase::Zero, KeyPhase::One] {
+            let Some(key) = self.crypto[phase].key().offload_key() else {
+                return false;
+            };
+            keys[phase as u8 as usize] = Some(PhaseKey {
+                generation: self.generations[phase as u8 as usize],
+                key,
+            });
+        }
+
+        self.offload = Registry::global().register(header_key, keys);
+        self.offload.is_some()
+    }
+
+    /// crypto-offload: if sealing of a packet in `phase` may be deferred to the TX socket task,
+    /// returns the key generation to record in the packet's metadata
+    #[inline]
+    pub fn offload_tx_generation(&self, phase: KeyPhase) -> Option<u16> {
+        #[cfg(feature = "std")]
+        {
+            self.offload.as_ref()?;
+            if !crate::crypto::offload::Registry::global().is_tx_ready() {
+                return None;
+            }
+            Some(self.generations[phase as u8 as usize])
+        }
+        #[cfg(not(feature = "std"))]
+        {
+            let _ = phase;
+            None
         }
     }
 
@@ -127,7 +188,26 @@ impl<K: OneRttKey> KeySet<K> {
 
         let next_key = self.active_key().derive_next_key();
         let next_phase = KeyPhase::next_phase(self.key_phase);
+        let next_generation = self.generation.wrapping_add(1);
+
+        #[cfg(feature = "std")]
+        if let Some(handle) = self.offload.as_ref() {
+            match next_key.offload_key() {
+                Some(key) => handle.set_key(
+                    next_phase,
+                    crate::crypto::offload::PhaseKey {
+                        generation: next_generation,
+                        key,
+                    },
+                ),
+                // can't happen for a provider that supported offload at registration; stop
+                // offloading rather than leave a stale key registered
+                None => self.offload = None,
+            }
+        }
+
         self.crypto[next_phase] = limited::Key::new(next_key);
+        self.generations[next_phase as u8 as usize] = next_generation;
     }
 
     /// Set the timer to derive a new key after timestamp

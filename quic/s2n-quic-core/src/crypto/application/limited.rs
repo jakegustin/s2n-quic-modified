@@ -80,6 +80,11 @@ impl<K: OneRttKey> Key<K> {
     }
 
     #[inline]
+    pub fn key(&self) -> &K {
+        &self.key
+    }
+
+    #[inline]
     pub fn key_mut(&mut self) -> &mut K {
         &mut self.key
     }

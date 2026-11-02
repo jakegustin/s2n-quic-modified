@@ -105,7 +105,15 @@ impl<Config: endpoint::Config> ApplicationSpace<Config> {
         datagram_manager: datagram::Manager<Config>,
         dc_manager: dc::Manager<Config>,
     ) -> Self {
-        let key_set = KeySet::new(key, Self::key_limits());
+        #[allow(unused_mut)]
+        let mut key_set = KeySet::new(key, Self::key_limits());
+
+        // crypto-offload: register thread-safe key copies (no-op unless S2N_QUIC_CRYPTO_OFFLOAD=1)
+        #[cfg(feature = "std")]
+        {
+            use s2n_quic_core::crypto::OneRttHeaderKey as _;
+            key_set.enable_offload(header_key.offload_header_key());
+        }
 
         Self {
             tx_packet_numbers: TxPacketNumbers::new(PacketNumberSpace::ApplicationData, now),
@@ -233,6 +241,15 @@ impl<Config: endpoint::Config> ApplicationSpace<Config> {
             packet_interceptor: context.packet_interceptor,
         };
 
+        // crypto-offload: leave sealing to the TX socket task if possible
+        let deferred = if context.offload_eligible {
+            self.key_set
+                .offload_tx_generation(self.key_set.encryption_phase())
+                .map(|generation| s2n_quic_core::packet::encoding::DeferredSeal { generation })
+        } else {
+            None
+        };
+
         let spin_bit = self.spin_bit;
         let header_key = &self.header_key;
         let (_protected_packet, buffer) =
@@ -245,14 +262,19 @@ impl<Config: endpoint::Config> ApplicationSpace<Config> {
                         packet_number,
                         payload,
                     };
-                    packet.encode_packet(
+                    packet.encode_packet_with(
                         key,
                         header_key,
                         packet_number_encoder,
                         min_packet_len,
                         buffer,
+                        deferred,
                     )
                 })?;
+
+        if deferred.is_some() {
+            context.offload_sealed = true;
+        }
 
         outcome.bytes_progressed +=
             (self.stream_manager.outgoing_bytes_progressed() - bytes_progressed).as_u64() as usize;
