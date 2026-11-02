@@ -96,7 +96,14 @@ pub use registry::*;
 #[cfg(feature = "std")]
 mod registry {
     use super::*;
-    use crate::packet::KeyPhase;
+    use crate::{
+        packet::{
+            number::{PacketNumber, PacketNumberSpace},
+            KeyPhase,
+        },
+        varint::VarInt,
+    };
+    use s2n_codec::DecoderBuffer;
     use std::sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex, OnceLock,
@@ -127,6 +134,8 @@ mod registry {
         owner: u64,
         pub header_key: Arc<dyn OffloadHeaderKey>,
         keys: [Option<PhaseKey>; 2],
+        /// Destination connection ID the peer currently uses for this connection (RX side)
+        rx_cid: Option<Arc<[u8]>>,
     }
 
     impl Snapshot {
@@ -189,6 +198,7 @@ mod registry {
                 owner,
                 header_key,
                 keys,
+                rx_cid: None,
             }));
             self.version.fetch_add(1, Ordering::Release);
 
@@ -255,6 +265,20 @@ mod registry {
                     owner: current.owner,
                     header_key: current.header_key.clone(),
                     keys,
+                    rx_cid: current.rx_cid.clone(),
+                })
+            });
+        }
+
+        /// Sets the destination connection ID that the RX stage matches packets against
+        pub fn set_rx_cid(&self, cid: &[u8]) {
+            let cid: Arc<[u8]> = cid.into();
+            self.registry.update(self.owner, |current| {
+                Some(Snapshot {
+                    owner: current.owner,
+                    header_key: current.header_key.clone(),
+                    keys: current.keys.clone(),
+                    rx_cid: Some(cid),
                 })
             });
         }
@@ -372,6 +396,138 @@ mod registry {
             .zip(&mask[1..])
         {
             *byte ^= mask;
+        }
+
+        Ok(())
+    }
+
+    /// Why the RX stage left a packet for the inline path
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum OpenError {
+        /// No connection registered, or its connection ID is not known yet
+        NoKeys,
+        /// Not a short-header packet
+        NotShort,
+        /// The destination connection ID doesn't match the registered one
+        OtherConnection,
+        /// Too short to hold a header, sample and tag
+        Malformed,
+        /// No key for the packet's key phase
+        KeyMismatch,
+        /// The AEAD rejected the packet (bad packet, or a wrong packet number expansion).
+        /// The payload may have been modified.
+        Crypto,
+    }
+
+    /// Per-thread state of the RX stage
+    #[derive(Debug, Default)]
+    pub struct RxState {
+        /// Largest packet number this stage has authenticated (reference for expansion)
+        largest_packet_number: Option<PacketNumber>,
+    }
+
+    /// Removes header protection from and opens one short-header packet in place.
+    ///
+    /// `packet` is one datagram (one GRO segment). On success the header is unprotected, the
+    /// payload is cleartext, and the first 8 bytes of the freed tag space hold the
+    /// authenticated full packet number (big endian). The caller must then tell the endpoint
+    /// out of band (never through packet bytes) that the packet was opened.
+    ///
+    /// On any error before the AEAD step the packet is unchanged. On [`OpenError::Crypto`]
+    /// the header protection is re-applied, but the payload may have been modified.
+    pub fn open_short_packet(
+        snapshot: &Snapshot,
+        state: &mut RxState,
+        packet: &mut [u8],
+    ) -> Result<(), OpenError> {
+        let cid = snapshot.rx_cid.as_deref().ok_or(OpenError::NoKeys)?;
+        let protected_first = *packet.first().ok_or(OpenError::Malformed)?;
+
+        // long header bit clear, fixed bit set
+        if protected_first & 0xc0 != 0x40 {
+            return Err(OpenError::NotShort);
+        }
+
+        let header_len = 1 + cid.len();
+        if packet.get(1..header_len) != Some(cid) {
+            return Err(OpenError::OtherConnection);
+        }
+
+        let sample_len = snapshot.header_key.opening_sample_len();
+        let sample_offset = header_len + PN_SAMPLE_OFFSET;
+        if packet.len() < sample_offset + sample_len {
+            return Err(OpenError::Malformed);
+        }
+
+        let mask = snapshot
+            .header_key
+            .opening_header_protection_mask(&packet[sample_offset..sample_offset + sample_len]);
+
+        let first = protected_first ^ (mask[0] & SHORT_HEADER_MASK);
+        let pn_len = (first & PN_LEN_MASK) as usize + 1;
+        let header_with_pn_len = header_len + pn_len;
+
+        let phase = if first & KEY_PHASE_BIT == 0 {
+            KeyPhase::Zero
+        } else {
+            KeyPhase::One
+        };
+        let key = &snapshot.key(phase).ok_or(OpenError::KeyMismatch)?.key;
+        let tag_len = key.tag_len();
+        if packet.len() < header_with_pn_len + tag_len || tag_len < 8 {
+            return Err(OpenError::Malformed);
+        }
+
+        // remove header protection in place (the AEAD's associated data is the clear header)
+        packet[0] = first;
+        for (byte, mask) in packet[header_len..header_with_pn_len]
+            .iter_mut()
+            .zip(&mask[1..])
+        {
+            *byte ^= mask;
+        }
+
+        // expand the truncated packet number (RFC 9000 appendix A.3)
+        let space = PacketNumberSpace::ApplicationData;
+        let packet_number = {
+            let pn_len = space.new_packet_number_len(first);
+            let (truncated, _) = pn_len
+                .decode_truncated_packet_number(DecoderBuffer::new(
+                    &packet[header_len..header_with_pn_len],
+                ))
+                .map_err(|_| OpenError::Malformed)?;
+            let largest = state
+                .largest_packet_number
+                .unwrap_or_else(|| space.new_packet_number(VarInt::from_u8(0)));
+            truncated.expand(largest)
+        };
+
+        let result = {
+            let (header, payload) = packet.split_at_mut(header_with_pn_len);
+            key.open(packet_number.as_crypto_nonce(), header, payload)
+        };
+
+        if result.is_err() {
+            // put the header protection back so the inline path sees the original header
+            packet[0] = protected_first;
+            for (byte, mask) in packet[header_len..header_with_pn_len]
+                .iter_mut()
+                .zip(&mask[1..])
+            {
+                *byte ^= mask;
+            }
+            return Err(OpenError::Crypto);
+        }
+
+        let tag_offset = packet.len() - tag_len;
+        packet[tag_offset..tag_offset + 8]
+            .copy_from_slice(&packet_number.as_crypto_nonce().to_be_bytes());
+
+        if state
+            .largest_packet_number
+            .is_none_or(|largest| packet_number > largest)
+        {
+            state.largest_packet_number = Some(packet_number);
         }
 
         Ok(())

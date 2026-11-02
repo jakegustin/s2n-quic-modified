@@ -74,6 +74,10 @@ pub struct KeySet<K> {
     /// crypto-offload: present while this connection's keys are registered for offload
     #[cfg(feature = "std")]
     offload: Option<crate::crypto::offload::Handle>,
+
+    /// crypto-offload: last destination connection ID passed to the registry
+    #[cfg(feature = "std")]
+    offload_rx_cid: Option<std::boxed::Box<[u8]>>,
 }
 
 impl<K: OneRttKey> KeySet<K> {
@@ -112,6 +116,8 @@ impl<K: OneRttKey> KeySet<K> {
             generations: [0, 1],
             #[cfg(feature = "std")]
             offload: None,
+            #[cfg(feature = "std")]
+            offload_rx_cid: None,
         }
     }
 
@@ -224,10 +230,54 @@ impl<K: OneRttKey> KeySet<K> {
     /// enforced.
     ///
     /// Returns the decrypted packet and generation if the key phase was rotated.
+    #[inline]
     pub fn decrypt_packet<'a>(
         &mut self,
         packet: EncryptedShort<'a>,
         pto: Timestamp,
+    ) -> Result<(CleartextShort<'a>, Option<u16>), ProcessingError> {
+        self.decrypt_packet_with(packet, pto, |packet, key| packet.decrypt(key))
+    }
+
+    /// crypto-offload: same bookkeeping as [`Self::decrypt_packet`] for a packet the RX socket
+    /// task already decrypted
+    #[inline]
+    pub fn decrypt_offloaded_packet<'a>(
+        &mut self,
+        packet: EncryptedShort<'a>,
+        pto: Timestamp,
+    ) -> Result<(CleartextShort<'a>, Option<u16>), ProcessingError> {
+        self.decrypt_packet_with(packet, pto, |packet, key| {
+            packet.assume_decrypted(key.tag_len())
+        })
+    }
+
+    /// crypto-offload: tells the RX stage which destination connection ID the peer uses.
+    /// Cheap when the ID is unchanged.
+    #[inline]
+    pub fn offload_observe_rx_cid(&mut self, cid: &[u8]) {
+        #[cfg(feature = "std")]
+        if let Some(handle) = self.offload.as_ref() {
+            if self.offload_rx_cid.as_deref() != Some(cid) {
+                handle.set_rx_cid(cid);
+                self.offload_rx_cid = Some(cid.into());
+            }
+        }
+        #[cfg(not(feature = "std"))]
+        let _ = cid;
+    }
+
+    /// Tag length of the 1-RTT keys
+    #[inline]
+    pub fn tag_len(&self) -> usize {
+        self.active_key().key().tag_len()
+    }
+
+    fn decrypt_packet_with<'a>(
+        &mut self,
+        packet: EncryptedShort<'a>,
+        pto: Timestamp,
+        decrypt: impl FnOnce(EncryptedShort<'a>, &K) -> Result<CleartextShort<'a>, ProcessingError>,
     ) -> Result<(CleartextShort<'a>, Option<u16>), ProcessingError> {
         let packet_phase = packet.key_phase();
         let packet_number = packet.packet_number;
@@ -243,7 +293,7 @@ impl<K: OneRttKey> KeySet<K> {
         // adjacent (retired or next) key when it differs.
         let key = &mut self.crypto[packet_phase];
 
-        let result = packet.decrypt(key.key_mut());
+        let result = decrypt(packet, key.key());
 
         key.on_packet_decryption();
 

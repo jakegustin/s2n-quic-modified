@@ -198,7 +198,82 @@ impl<'a> ProtectedShort<'a> {
     }
 }
 
+impl<'a> ProtectedShort<'a> {
+    /// crypto-offload: converts a packet that the RX socket task already header-unprotected
+    /// and decrypted. The authenticated packet number is read from the freed tag space.
+    ///
+    /// Only call this when the platform flagged the datagram as opened
+    /// (`DatagramInfo::offload_decrypted`); the packet bytes alone prove nothing.
+    pub fn into_offloaded(self, tag_len: usize) -> Result<EncryptedShort<'a>, packet_protection::Error> {
+        let Short {
+            spin_bit,
+            destination_connection_id,
+            payload,
+            ..
+        } = self;
+
+        let header_len = payload.header_len;
+        let buffer = payload.buffer.into_less_safe_slice();
+        let len = buffer.len();
+        if len < header_len + tag_len || tag_len < 8 {
+            return Err(packet_protection::Error::DECRYPT_ERROR);
+        }
+
+        let mut pn = [0u8; 8];
+        pn.copy_from_slice(&buffer[len - tag_len..len - tag_len + 8]);
+        let pn = crate::varint::VarInt::new(u64::from_be_bytes(pn))
+            .map_err(|_| packet_protection::Error::DECRYPT_ERROR)?;
+        let packet_number = PacketNumberSpace::ApplicationData.new_packet_number(pn);
+
+        let packet_number_len = PacketNumberSpace::ApplicationData.new_packet_number_len(buffer[0]);
+        let key_phase = KeyPhase::from_tag(buffer[0]);
+
+        Ok(Short {
+            spin_bit,
+            key_phase,
+            destination_connection_id,
+            packet_number,
+            payload: EncryptedPayload::new(header_len, packet_number_len, buffer),
+        })
+    }
+}
+
 impl<'a> EncryptedShort<'a> {
+    /// crypto-offload: like [`Self::decrypt`], for a payload the RX socket task already
+    /// decrypted. Only strips the tag; all other checks are the same.
+    pub fn assume_decrypted(self, tag_len: usize) -> Result<CleartextShort<'a>, ProcessingError> {
+        let Short {
+            spin_bit,
+            key_phase,
+            destination_connection_id,
+            packet_number,
+            payload,
+        } = self;
+
+        let (header, payload) = payload.split_mut();
+        let payload_len = payload
+            .len()
+            .checked_sub(tag_len)
+            .ok_or(packet_protection::Error::DECRYPT_ERROR)?;
+        let payload: DecoderBufferMut = (&mut payload[..payload_len]).into();
+
+        if header[0] & RESERVED_BITS_MASK != 0 {
+            return Err(transport::Error::PROTOCOL_VIOLATION
+                .with_reason("reserved bits are non-zero")
+                .into());
+        }
+
+        let destination_connection_id = destination_connection_id.get(header);
+
+        Ok(Short {
+            spin_bit,
+            key_phase,
+            destination_connection_id,
+            packet_number,
+            payload,
+        })
+    }
+
     pub fn decrypt<C: OneRttKey>(self, crypto: &C) -> Result<CleartextShort<'a>, ProcessingError> {
         let Short {
             spin_bit,

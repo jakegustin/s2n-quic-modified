@@ -82,6 +82,7 @@ impl MessageTrait for Message {
             local_address: *local_address,
         };
         let header = datagram::Header {
+            offload_decrypted: false,
             path,
             ecn: Default::default(),
         };

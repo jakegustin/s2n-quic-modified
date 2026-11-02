@@ -335,6 +335,7 @@ mod tests {
         (
             RemoteAddress::from(SocketAddress::default()),
             DatagramInfo {
+                offload_decrypted: false,
                 timestamp: time::now(),
                 payload_len,
                 ecn: Default::default(),

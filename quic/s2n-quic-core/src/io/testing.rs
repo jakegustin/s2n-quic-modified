@@ -63,6 +63,7 @@ impl Default for Message {
     fn default() -> Self {
         Self {
             header: datagram::Header {
+                offload_decrypted: false,
                 ecn: Default::default(),
                 path: Tuple {
                     local_address: Default::default(),

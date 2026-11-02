@@ -126,8 +126,21 @@ impl<T: Message> rx::Queue for RxQueue<'_, T> {
                 //
                 // NOTE: it's important that we process all of the messages in the queue as the
                 //       channel is completely drained here.
+                // crypto-offload: segments the RX socket task already opened
+                let opened = message.offload_meta().map_or(0, |meta| meta.mask);
+
                 if let Some(message) = message.rx_read(self.local_address) {
-                    message.for_each(&mut on_packet);
+                    if opened == 0 {
+                        message.for_each(&mut on_packet);
+                    } else {
+                        let mut index = 0u32;
+                        message.for_each(|mut header, payload| {
+                            header.offload_decrypted =
+                                index < 64 && opened & (1u64 << index) != 0;
+                            index += 1;
+                            on_packet(header, payload)
+                        });
+                    }
                 }
 
                 unsafe {

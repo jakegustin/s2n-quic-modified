@@ -52,6 +52,7 @@ impl Endpoint {
         self.ack_manager.on_timeout(self.env.current_time);
 
         let datagram = DatagramInfo {
+            offload_decrypted: false,
             ecn: packet.ecn,
             payload_len: 1200,
             timestamp: self.env.current_time,

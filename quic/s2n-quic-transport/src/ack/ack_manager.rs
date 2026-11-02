@@ -438,6 +438,7 @@ mod tests {
 
         let pn = PacketNumberSpace::ApplicationData.new_packet_number(VarInt::from_u8(1));
         let datagram = DatagramInfo {
+            offload_decrypted: false,
             ecn: Default::default(),
             payload_len: 1200,
             timestamp: NoopClock {}.get_time(),
@@ -540,6 +541,7 @@ mod tests {
     /// Helper function to construct `DatagramInfo` with the given `ExplicitCongestionNotification`
     fn helper_datagram_info(ecn: ExplicitCongestionNotification) -> DatagramInfo {
         DatagramInfo {
+            offload_decrypted: false,
             ecn,
             payload_len: 1200,
             timestamp: NoopClock {}.get_time(),
@@ -658,6 +660,7 @@ mod tests {
 
         for (packet_number, delay) in [(1, Duration::ZERO), (2, Duration::from_millis(5))] {
             let datagram = DatagramInfo {
+                offload_decrypted: false,
                 timestamp: start + delay,
                 ..helper_datagram_info(ExplicitCongestionNotification::NotEct)
             };
@@ -699,6 +702,7 @@ mod tests {
         let mut publisher = Publisher::no_snapshot();
 
         let datagram = DatagramInfo {
+            offload_decrypted: false,
             timestamp: start,
             ..helper_datagram_info(ExplicitCongestionNotification::NotEct)
         };
@@ -715,6 +719,7 @@ mod tests {
 
         let ack_eliciting_at = start + Duration::from_millis(5);
         let datagram = DatagramInfo {
+            offload_decrypted: false,
             timestamp: ack_eliciting_at,
             ..helper_datagram_info(ExplicitCongestionNotification::NotEct)
         };
@@ -742,6 +747,7 @@ mod tests {
 
         for packet_number in 1..=2 {
             let datagram = DatagramInfo {
+                offload_decrypted: false,
                 timestamp: start,
                 ..helper_datagram_info(ExplicitCongestionNotification::NotEct)
             };

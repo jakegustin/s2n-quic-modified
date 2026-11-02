@@ -324,6 +324,7 @@ impl<Config: endpoint::Config> ConnectionImpl<Config> {
 
         // Fill datagram as much as we can. We don't want to store all this information with the packet.
         let datagram_info = DatagramInfo {
+            offload_decrypted: false,
             timestamp,
             payload_len: 0,
             ecn: ExplicitCongestionNotification::default(),

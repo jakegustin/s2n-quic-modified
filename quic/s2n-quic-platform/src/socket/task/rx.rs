@@ -36,6 +36,8 @@ pub struct Receiver<T: Message, S: Socket<T>> {
     io_cooldown: Cooldown,
     stats: stats::Sender,
     has_registered_drop_waker: bool,
+    /// crypto-offload: present if this task opens packets for the endpoint
+    offload: Option<offload::RxOpener>,
 }
 
 impl<T, S> Receiver<T, S>
@@ -63,6 +65,7 @@ where
             io_cooldown: cooldown,
             stats,
             has_registered_drop_waker: false,
+            offload: offload::RxOpener::new::<T>(),
         }
     }
 
@@ -137,6 +140,9 @@ where
                     Ok(_) => {
                         let count = events.take_count() as u32;
                         if count > 0 {
+                            if let Some(offload) = this.offload.as_mut() {
+                                offload.open_entries(&mut this.ring.data()[..count as usize]);
+                            }
                             $( this.stats.on_recv_socket_packets($on_recv, count as usize); )?
                             this.ring.release_no_wake(count);
                             this.io_cooldown.on_ready();
@@ -195,5 +201,98 @@ where
             return Poll::Ready(None);
         }
         Poll::Pending
+    }
+}
+
+/// crypto-offload: opens short packets of the registered connection before the endpoint sees them
+mod offload {
+    use crate::message::Message;
+    use s2n_quic_core::{
+        crypto::offload::{self, OpenError, Reader, Registry, RxState},
+        path::LocalAddress,
+    };
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static OPENED: AtomicU64 = AtomicU64::new(0);
+    static FAILED: AtomicU64 = AtomicU64::new(0);
+
+    pub struct RxOpener {
+        reader: Reader,
+        state: RxState,
+        local_address: LocalAddress,
+        opened: u64,
+        /// AEAD failures (the inline path then retries the packet)
+        failed: u64,
+    }
+
+    impl RxOpener {
+        pub fn new<T: Message>() -> Option<Self> {
+            if !T::SUPPORTS_OFFLOAD || !offload::is_enabled() {
+                return None;
+            }
+            Some(Self {
+                reader: Registry::global().reader(),
+                state: RxState::default(),
+                local_address: Default::default(),
+                opened: 0,
+                failed: 0,
+            })
+        }
+
+        /// Opens what it can and records, per entry, which GRO segments were opened
+        #[inline]
+        pub fn open_entries<T: Message>(&mut self, entries: &mut [T]) {
+            let Some(snapshot) = self.reader.snapshot() else {
+                return;
+            };
+
+            for entry in entries {
+                // only the segment size is needed; the header is read again by the endpoint
+                let Some(segment_size) = entry
+                    .rx_read(&self.local_address)
+                    .map(|message| message.segment_size)
+                else {
+                    continue;
+                };
+                if segment_size == 0 {
+                    continue;
+                }
+
+                let mut mask = 0u64;
+                let payload = entry.payload_mut();
+                // segments past 64 can't be flagged; they take the inline path
+                for (index, segment) in payload.chunks_mut(segment_size).take(64).enumerate() {
+                    match offload::open_short_packet(snapshot, &mut self.state, segment) {
+                        Ok(()) => {
+                            if self.opened == 0 {
+                                eprintln!("crypto-offload rx: first packet opened");
+                            }
+                            self.opened += 1;
+                            if self.opened % 100_000 == 0 {
+                                eprintln!(
+                                    "crypto-offload rx: opened={} failed={}",
+                                    self.opened, self.failed
+                                );
+                            }
+                            mask |= 1u64 << index;
+                        }
+                        Err(OpenError::Crypto) => self.failed += 1,
+                        Err(_) => {}
+                    }
+                }
+
+                if let Some(meta) = entry.offload_meta() {
+                    meta.mask = mask;
+                }
+            }
+        }
+    }
+
+    impl Drop for RxOpener {
+        fn drop(&mut self) {
+            let opened = OPENED.fetch_add(self.opened, Ordering::Relaxed) + self.opened;
+            let failed = FAILED.fetch_add(self.failed, Ordering::Relaxed) + self.failed;
+            eprintln!("crypto-offload rx: opened={opened} failed={failed}");
+        }
     }
 }

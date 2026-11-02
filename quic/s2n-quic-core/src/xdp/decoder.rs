@@ -106,6 +106,7 @@ pub fn decode_packet<'a, D: Decoder<'a>>(
     buffer: D,
 ) -> core::result::Result<Option<(datagram::Header<path::Tuple>, D)>, DecoderError> {
     let mut header = datagram::Header {
+        offload_decrypted: false,
         path: path::Tuple::UNSPECIFIED,
         ecn: Default::default(),
     };
