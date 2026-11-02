@@ -163,16 +163,40 @@ where
 
 /// crypto-offload: seals the packets the endpoint left as cleartext
 mod offload {
-    use crate::message::Message;
-    use s2n_quic_core::crypto::offload::{self, Reader, Registry};
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use crate::{
+        message::Message,
+        socket::task::worker::{Job, Segment, Worker},
+    };
+    use s2n_quic_core::crypto::offload::{self, Reader, Registry, Snapshot};
+    use std::sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    };
 
     /// Process-wide counters, printed when a sender is dropped
     static SEALED: AtomicU64 = AtomicU64::new(0);
     static FAILED: AtomicU64 = AtomicU64::new(0);
 
+    #[derive(Default)]
+    struct SealJob {
+        snapshot: Option<Arc<Snapshot>>,
+        segments: Vec<Segment>,
+        sealed: u64,
+        failed: u64,
+    }
+
+    impl Job for SealJob {
+        fn run(&mut self) {
+            let (sealed, failed) = seal_all(self.snapshot.as_deref(), &self.segments);
+            self.sealed = sealed;
+            self.failed = failed;
+        }
+    }
+
     pub struct TxSealer {
         reader: Reader,
+        segments: Vec<Segment>,
+        worker: Option<Worker<SealJob>>,
         sealed: u64,
         failed: u64,
     }
@@ -187,15 +211,23 @@ mod offload {
             registry.set_tx_ready(true);
             Some(Self {
                 reader: registry.reader(),
+                segments: Vec::with_capacity(256),
+                worker: Worker::spawn("TX"),
                 sealed: 0,
                 failed: 0,
             })
         }
 
         /// Seals every marked segment and clears the marks, so entries that stay in the ring
-        /// after a partial send are not sealed twice
+        /// after a partial send are not sealed twice.
+        ///
+        /// With a worker (`S2N_QUIC_CRYPTO_WORKERS=2`), the second half of the segments is
+        /// sealed by the worker in parallel; this returns only when both halves are done, so
+        /// packets are sent in ring order.
         #[inline]
         pub fn seal_entries<T: Message>(&mut self, entries: &mut [T]) {
+            self.segments.clear();
+
             for entry in entries {
                 let Some(meta) = entry.offload_meta() else {
                     continue;
@@ -207,41 +239,84 @@ mod offload {
                 let segment_size = meta.segment_size as usize;
                 meta.mask = 0;
 
-                let snapshot = self.reader.snapshot();
                 let payload = entry.payload_mut();
+                let len = payload.len();
+                let ptr = payload.as_mut_ptr();
 
                 while mask != 0 {
                     let index = mask.trailing_zeros() as usize;
                     mask &= mask - 1;
 
                     let start = index * segment_size;
-                    let end = (start + segment_size).min(payload.len());
-                    let Some(segment) = payload.get_mut(start..end) else {
+                    if start >= len {
                         self.failed += 1;
                         continue;
-                    };
-
-                    let result = match snapshot {
-                        Some(snapshot) => offload::seal_short_packet(snapshot, segment),
-                        None => Err(offload::SealError::NoKeys),
-                    };
-
-                    match result {
-                        Ok(()) => {
-                            if self.sealed == 0 {
-                                eprintln!("crypto-offload tx: first packet sealed");
-                            }
-                            self.sealed += 1
-                        }
-                        Err(_) => {
-                            // never let the cleartext reach the wire
-                            offload::poison(segment);
-                            self.failed += 1;
-                        }
                     }
+                    let end = (start + segment_size).min(len);
+                    self.segments
+                        .push(Segment(unsafe { ptr.add(start) }, end - start));
+                }
+            }
+
+            if self.segments.is_empty() {
+                return;
+            }
+
+            let snapshot = self.reader.snapshot_arc();
+
+            // split only if there is enough work to pay for the hand-off
+            let split = match self.worker.as_ref() {
+                Some(_) if self.segments.len() >= 4 => self.segments.len() / 2,
+                _ => self.segments.len(),
+            };
+
+            if split < self.segments.len() {
+                let rest = &self.segments[split..];
+                let snapshot = snapshot.clone();
+                self.worker.as_mut().unwrap().start(|job| {
+                    job.snapshot = snapshot;
+                    job.segments.clear();
+                    job.segments.extend_from_slice(rest);
+                });
+            }
+
+            let first = self.sealed == 0;
+            let (sealed, failed) = seal_all(snapshot.as_deref(), &self.segments[..split]);
+            self.sealed += sealed;
+            self.failed += failed;
+
+            if split < self.segments.len() {
+                let job = self.worker.as_mut().unwrap().wait();
+                self.sealed += job.sealed;
+                self.failed += job.failed;
+            }
+
+            if first && self.sealed > 0 {
+                eprintln!("crypto-offload tx: first packet sealed");
+            }
+        }
+    }
+
+    #[inline]
+    fn seal_all(snapshot: Option<&Snapshot>, segments: &[Segment]) -> (u64, u64) {
+        let mut sealed = 0;
+        let mut failed = 0;
+        for segment in segments {
+            let segment = unsafe { segment.as_mut() };
+            let result = match snapshot {
+                Some(snapshot) => offload::seal_short_packet(snapshot, segment),
+                None => Err(offload::SealError::NoKeys),
+            };
+            match result {
+                Ok(()) => sealed += 1,
+                Err(_) => {
+                    // never let the cleartext reach the wire
+                    offload::poison(segment);
+                    failed += 1;
                 }
             }
         }
+        (sealed, failed)
     }
 
     impl Drop for TxSealer {

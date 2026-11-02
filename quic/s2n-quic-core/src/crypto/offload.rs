@@ -319,6 +319,13 @@ mod registry {
             }
             self.snapshot.as_deref()
         }
+
+        /// Like [`Self::snapshot`], but returns a handle that can be sent to another thread
+        #[inline]
+        pub fn snapshot_arc(&mut self) -> Option<Arc<Snapshot>> {
+            self.snapshot();
+            self.snapshot.clone()
+        }
     }
 
     /// Why a deferred packet could not be sealed
@@ -420,10 +427,22 @@ mod registry {
     }
 
     /// Per-thread state of the RX stage
-    #[derive(Debug, Default)]
+    #[derive(Clone, Copy, Debug, Default)]
     pub struct RxState {
         /// Largest packet number this stage has authenticated (reference for expansion)
         largest_packet_number: Option<PacketNumber>,
+    }
+
+    impl RxState {
+        /// Merges the state of a worker that opened packets of the same connection
+        #[inline]
+        pub fn merge(&mut self, other: &Self) {
+            if let Some(other) = other.largest_packet_number {
+                if self.largest_packet_number.is_none_or(|largest| other > largest) {
+                    self.largest_packet_number = Some(other);
+                }
+            }
+        }
     }
 
     /// Removes header protection from and opens one short-header packet in place.

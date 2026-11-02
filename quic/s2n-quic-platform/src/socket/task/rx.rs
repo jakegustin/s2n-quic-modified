@@ -206,21 +206,84 @@ where
 
 /// crypto-offload: opens short packets of the registered connection before the endpoint sees them
 mod offload {
-    use crate::message::Message;
+    use crate::{
+        message::Message,
+        socket::task::worker::{Job, Segment, Worker},
+    };
     use s2n_quic_core::{
-        crypto::offload::{self, OpenError, Reader, Registry, RxState},
+        crypto::offload::{self, OpenError, Reader, Registry, RxState, Snapshot},
         path::LocalAddress,
     };
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    };
 
     static OPENED: AtomicU64 = AtomicU64::new(0);
     static FAILED: AtomicU64 = AtomicU64::new(0);
+
+    /// A segment plus where its result goes
+    #[derive(Clone, Copy)]
+    struct Item {
+        segment: Segment,
+        entry: u32,
+        index: u8,
+    }
+
+    #[derive(Default)]
+    struct OpenJob {
+        snapshot: Option<Arc<Snapshot>>,
+        state: RxState,
+        items: Vec<Item>,
+        opened: Vec<bool>,
+        failed: u64,
+    }
+
+    impl Job for OpenJob {
+        fn run(&mut self) {
+            let Some(snapshot) = self.snapshot.as_deref() else {
+                self.opened.clear();
+                self.opened.resize(self.items.len(), false);
+                return;
+            };
+            self.failed = open_all(snapshot, &mut self.state, &self.items, &mut self.opened);
+        }
+    }
+
+    /// Opens `items`, writing one result per item into `opened`; returns the AEAD failures
+    #[inline]
+    fn open_all(
+        snapshot: &Snapshot,
+        state: &mut RxState,
+        items: &[Item],
+        opened: &mut Vec<bool>,
+    ) -> u64 {
+        opened.clear();
+        let mut failed = 0;
+        for item in items {
+            let segment = unsafe { item.segment.as_mut() };
+            let ok = match offload::open_short_packet(snapshot, state, segment) {
+                Ok(()) => true,
+                Err(OpenError::Crypto) => {
+                    failed += 1;
+                    false
+                }
+                Err(_) => false,
+            };
+            opened.push(ok);
+        }
+        failed
+    }
 
     pub struct RxOpener {
         reader: Reader,
         state: RxState,
         local_address: LocalAddress,
-        opened: u64,
+        items: Vec<Item>,
+        opened: Vec<bool>,
+        masks: Vec<u64>,
+        worker: Option<Worker<OpenJob>>,
+        count: u64,
         /// AEAD failures (the inline path then retries the packet)
         failed: u64,
     }
@@ -234,19 +297,27 @@ mod offload {
                 reader: Registry::global().reader(),
                 state: RxState::default(),
                 local_address: Default::default(),
-                opened: 0,
+                items: Vec::with_capacity(256),
+                opened: Vec::with_capacity(256),
+                masks: Vec::with_capacity(256),
+                worker: Worker::spawn("RX"),
+                count: 0,
                 failed: 0,
             })
         }
 
-        /// Opens what it can and records, per entry, which GRO segments were opened
+        /// Opens what it can and records, per entry, which GRO segments were opened.
+        ///
+        /// With a worker (`S2N_QUIC_CRYPTO_WORKERS=2`), the second half of the segments is
+        /// opened in parallel; this returns only when both halves are done.
         #[inline]
         pub fn open_entries<T: Message>(&mut self, entries: &mut [T]) {
-            let Some(snapshot) = self.reader.snapshot() else {
+            let Some(snapshot) = self.reader.snapshot_arc() else {
                 return;
             };
 
-            for entry in entries {
+            self.items.clear();
+            for (entry_index, entry) in entries.iter_mut().enumerate() {
                 // only the segment size is needed; the header is read again by the endpoint
                 let Some(segment_size) = entry
                     .rx_read(&self.local_address)
@@ -257,40 +328,91 @@ mod offload {
                 if segment_size == 0 {
                     continue;
                 }
-
-                let mut mask = 0u64;
                 let payload = entry.payload_mut();
                 // segments past 64 can't be flagged; they take the inline path
                 for (index, segment) in payload.chunks_mut(segment_size).take(64).enumerate() {
-                    match offload::open_short_packet(snapshot, &mut self.state, segment) {
-                        Ok(()) => {
-                            if self.opened == 0 {
-                                eprintln!("crypto-offload rx: first packet opened");
-                            }
-                            self.opened += 1;
-                            if self.opened % 100_000 == 0 {
-                                eprintln!(
-                                    "crypto-offload rx: opened={} failed={}",
-                                    self.opened, self.failed
-                                );
-                            }
-                            mask |= 1u64 << index;
+                    self.items.push(Item {
+                        segment: Segment(segment.as_mut_ptr(), segment.len()),
+                        entry: entry_index as u32,
+                        index: index as u8,
+                    });
+                }
+            }
+
+            if self.items.is_empty() {
+                return;
+            }
+
+            let split = match self.worker.as_ref() {
+                Some(_) if self.items.len() >= 4 => self.items.len() / 2,
+                _ => self.items.len(),
+            };
+
+            // the worker expands packet numbers from the same reference as this thread
+            if split < self.items.len() {
+                let rest = &self.items[split..];
+                let state = self.state;
+                let snapshot = snapshot.clone();
+                self.worker.as_mut().unwrap().start(|job| {
+                    job.snapshot = Some(snapshot);
+                    job.state = state;
+                    job.items.clear();
+                    job.items.extend_from_slice(rest);
+                });
+            }
+
+            self.failed += open_all(
+                &snapshot,
+                &mut self.state,
+                &self.items[..split],
+                &mut self.opened,
+            );
+
+            // collect the results of both halves into the entries' masks
+            let masks = &mut self.masks;
+            masks.clear();
+            masks.resize(entries.len(), 0);
+            let mut mark = |items: &[Item], opened: &[bool], count: &mut u64| {
+                for (item, ok) in items.iter().zip(opened) {
+                    if *ok {
+                        *count += 1;
+                        if let Some(mask) = masks.get_mut(item.entry as usize) {
+                            *mask |= 1u64 << item.index;
                         }
-                        Err(OpenError::Crypto) => self.failed += 1,
-                        Err(_) => {}
                     }
                 }
+            };
+            let before = self.count;
+            mark(&self.items[..split], &self.opened, &mut self.count);
 
+            if split < self.items.len() {
+                let job = self.worker.as_mut().unwrap().wait();
+                mark(&self.items[split..], &job.opened, &mut self.count);
+                self.failed += job.failed;
+                self.state.merge(&job.state);
+            }
+
+            for (entry, mask) in entries.iter_mut().zip(self.masks.iter()) {
                 if let Some(meta) = entry.offload_meta() {
-                    meta.mask = mask;
+                    meta.mask = *mask;
                 }
+            }
+
+            if before == 0 && self.count > 0 {
+                eprintln!("crypto-offload rx: first packet opened");
+            }
+            if before / 2_000_000 != self.count / 2_000_000 {
+                eprintln!(
+                    "crypto-offload rx: opened={} failed={}",
+                    self.count, self.failed
+                );
             }
         }
     }
 
     impl Drop for RxOpener {
         fn drop(&mut self) {
-            let opened = OPENED.fetch_add(self.opened, Ordering::Relaxed) + self.opened;
+            let opened = OPENED.fetch_add(self.count, Ordering::Relaxed) + self.count;
             let failed = FAILED.fetch_add(self.failed, Ordering::Relaxed) + self.failed;
             eprintln!("crypto-offload rx: opened={opened} failed={failed}");
         }

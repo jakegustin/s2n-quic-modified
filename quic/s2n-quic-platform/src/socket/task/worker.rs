@@ -1,0 +1,142 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+//! crypto-offload step 5: one pinned, busy-polling helper thread that a socket task hands half
+//! of each batch to (fork-join). The socket task waits for the helper before the batch moves
+//! on, so packet order never changes.
+
+use std::sync::{
+    atomic::{AtomicBool, AtomicU64, Ordering},
+    Arc, Mutex, MutexGuard,
+};
+
+/// Work handed to a helper
+pub trait Job: Default + Send + 'static {
+    fn run(&mut self);
+}
+
+pub struct Worker<J: Job> {
+    shared: Arc<Shared<J>>,
+    seq: u64,
+}
+
+struct Shared<J> {
+    /// Incremented by the socket task to post a job
+    posted: AtomicU64,
+    /// Set by the helper to the job number it finished
+    done: AtomicU64,
+    stop: AtomicBool,
+    job: Mutex<J>,
+}
+
+impl<J: Job> Worker<J> {
+    /// Spawns a helper if `S2N_QUIC_CRYPTO_WORKERS >= 2`, pinned to `S2N_QUIC_CRYPTO_<dir>_WORKER_CPU`
+    pub fn spawn(direction: &'static str) -> Option<Self> {
+        let workers = env::<usize>("S2N_QUIC_CRYPTO_WORKERS").unwrap_or(1);
+        if workers < 2 {
+            return None;
+        }
+        let cpu = env::<usize>(&format!("S2N_QUIC_CRYPTO_{direction}_WORKER_CPU"));
+
+        let shared = Arc::new(Shared {
+            posted: AtomicU64::new(0),
+            done: AtomicU64::new(0),
+            stop: AtomicBool::new(false),
+            job: Mutex::new(J::default()),
+        });
+
+        let worker = shared.clone();
+        std::thread::Builder::new()
+            .name(format!("s2n-quic-{}w", direction.to_lowercase()))
+            .spawn(move || {
+                if let Some(cpu) = cpu {
+                    pin(cpu, direction);
+                }
+                eprintln!("crypto-offload {direction}: worker started, cpu={cpu:?}");
+                worker.run();
+            })
+            .expect("could not spawn the crypto worker");
+
+        Some(Self { shared, seq: 0 })
+    }
+
+    /// Fills in and posts a job
+    pub fn start(&mut self, fill: impl FnOnce(&mut J)) {
+        fill(&mut self.shared.job.lock().unwrap());
+        self.seq += 1;
+        self.shared.posted.store(self.seq, Ordering::Release);
+    }
+
+    /// Waits for the posted job and returns it, to read the results
+    pub fn wait(&mut self) -> MutexGuard<'_, J> {
+        while self.shared.done.load(Ordering::Acquire) != self.seq {
+            core::hint::spin_loop();
+        }
+        self.shared.job.lock().unwrap()
+    }
+}
+
+impl<J: Job> Drop for Worker<J> {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::Release);
+    }
+}
+
+impl<J: Job> Shared<J> {
+    fn run(&self) {
+        let mut seen = 0;
+        let mut idle: u32 = 0;
+        while !self.stop.load(Ordering::Acquire) {
+            let posted = self.posted.load(Ordering::Acquire);
+            if posted == seen {
+                // busy-poll; back off a little if nothing arrives for a long time
+                idle = idle.saturating_add(1);
+                if idle > 1_000_000 {
+                    std::thread::yield_now();
+                } else {
+                    core::hint::spin_loop();
+                }
+                continue;
+            }
+            idle = 0;
+            seen = posted;
+            self.job.lock().unwrap().run();
+            self.done.store(posted, Ordering::Release);
+        }
+    }
+}
+
+fn env<T: core::str::FromStr>(name: &str) -> Option<T> {
+    std::env::var(name).ok().and_then(|v| v.parse().ok())
+}
+
+#[cfg(target_os = "linux")]
+fn pin(cpu: usize, direction: &str) {
+    unsafe {
+        let mut set: libc::cpu_set_t = core::mem::zeroed();
+        libc::CPU_SET(cpu, &mut set);
+        if libc::sched_setaffinity(0, core::mem::size_of::<libc::cpu_set_t>(), &set) != 0 {
+            eprintln!("crypto-offload {direction}: could not pin worker to cpu {cpu}");
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn pin(_cpu: usize, _direction: &str) {}
+
+/// A slice of a ring entry's payload, sent to a worker
+#[derive(Clone, Copy)]
+pub struct Segment(pub *mut u8, pub usize);
+
+// Safety: segments point into ring entries that the socket task owns until the batch moves on;
+// the socket task waits for the worker before that.
+unsafe impl Send for Segment {}
+
+impl Segment {
+    /// # Safety
+    /// The segment must still be owned by the calling socket task (see above).
+    #[inline]
+    pub unsafe fn as_mut(&self) -> &mut [u8] {
+        core::slice::from_raw_parts_mut(self.0, self.1)
+    }
+}
