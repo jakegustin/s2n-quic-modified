@@ -7,10 +7,30 @@ use rustls::{
 };
 use s2n_codec::Encoder;
 use s2n_quic_core::crypto::{self, packet_protection, scatter, tls, HeaderProtectionMask, Key};
+use std::sync::Arc;
+
+#[cfg(all(feature = "openssl", feature = "ring"))]
+compile_error!("select at most one of the openssl and ring features");
+
+#[cfg(all(feature = "fips", any(feature = "openssl", feature = "ring")))]
+compile_error!("the `fips` feature of s2n-quic-rustls cannot be combined with another provider");
+
+// the provider that supplies the TLS 1.3 cipher suites (and with them the QUIC packet keys)
+#[cfg(not(any(feature = "openssl", feature = "ring")))]
+use aws_lc_rs::cipher_suite as provider_suites;
+#[cfg(feature = "ring")]
+use rustls::crypto::ring::cipher_suite as provider_suites;
+#[cfg(feature = "openssl")]
+use rustls_openssl::cipher_suite as provider_suites;
 
 /// `aws_lc_rs` is the default crypto provider since that is also the
 /// default used by rustls.
 pub(crate) fn default_crypto_provider() -> Result<CryptoProvider, rustls::Error> {
+    #[cfg(feature = "openssl")]
+    let crypto = rustls_openssl::default_provider();
+    #[cfg(feature = "ring")]
+    let crypto = rustls::crypto::ring::default_provider();
+    #[cfg(not(any(feature = "openssl", feature = "ring")))]
     let crypto = aws_lc_rs::default_provider();
     #[cfg(feature = "fips")]
     assert!(crypto.fips());
@@ -22,7 +42,8 @@ pub(crate) fn default_crypto_provider() -> Result<CryptoProvider, rustls::Error>
 }
 
 pub struct PacketKey {
-    key: Box<dyn quic::PacketKey>,
+    // Note: Moved from Box to Arc to allow sharing between threads
+    key: Arc<dyn quic::PacketKey>,
     cipher_suite: tls::CipherSuite,
 }
 
@@ -33,10 +54,10 @@ impl PacketKey {
     ) -> (Self, HeaderProtectionKey) {
         (
             Self {
-                key: keys.packet,
+                key: Arc::from(keys.packet),
                 cipher_suite,
             },
-            HeaderProtectionKey(keys.header),
+            HeaderProtectionKey(Arc::from(keys.header)),
         )
     }
 }
@@ -175,7 +196,8 @@ impl crypto::Key for PacketKeys {
 
 impl crypto::HandshakeKey for PacketKeys {}
 
-pub struct HeaderProtectionKey(Box<dyn quic::HeaderProtectionKey>);
+#[derive(Clone)]
+pub struct HeaderProtectionKey(Arc<dyn quic::HeaderProtectionKey>);
 
 impl HeaderProtectionKey {
     /// Returns the header protection mask for the given ciphertext sample
@@ -226,6 +248,7 @@ impl crypto::HeaderKey for HeaderProtectionKey {
 
 impl crypto::ZeroRttHeaderKey for HeaderProtectionKey {}
 
+#[derive(Clone)]
 pub struct HeaderProtectionKeys {
     sealer: HeaderProtectionKey,
     opener: HeaderProtectionKey,
@@ -252,7 +275,12 @@ impl crypto::HeaderKey for HeaderProtectionKeys {
 }
 
 impl crypto::HandshakeHeaderKey for HeaderProtectionKeys {}
-impl crypto::OneRttHeaderKey for HeaderProtectionKeys {}
+impl crypto::OneRttHeaderKey for HeaderProtectionKeys {
+    #[inline]
+    fn offload_header_key(&self) -> Option<Arc<dyn crypto::offload::OffloadHeaderKey>> {
+        Some(Arc::new(self.clone()))
+    }
+}
 
 pub struct OneRttKey {
     key: PacketKeys,
@@ -321,16 +349,69 @@ impl crypto::OneRttKey for OneRttKey {
         Self {
             key: PacketKeys {
                 sealer: PacketKey {
-                    key: local,
+                    key: Arc::from(local),
                     cipher_suite,
                 },
                 opener: PacketKey {
-                    key: remote,
+                    key: Arc::from(remote),
                     cipher_suite,
                 },
             },
             secrets,
         }
+    }
+    #[inline]
+    fn offload_key(&self) -> Option<Arc<dyn crypto::offload::OffloadKey>> {
+        Some(Arc::new(Offload {
+            sealer: self.key.sealer.key.clone(),
+            opener: self.key.opener.key.clone(),
+        }))
+    }
+}
+
+struct Offload {
+    sealer: Arc<dyn quic::PacketKey>,
+    opener: Arc<dyn quic::PacketKey>,
+}
+
+impl crypto::offload::OffloadKey for Offload {
+    #[inline]
+    fn seal(
+        &self,
+        packet_number: u64,
+        header: &[u8],
+        payload: &mut [u8],
+    ) -> Result<(), packet_protection::Error> {
+        let tag_len = self.sealer.tag_len();
+        let cleartext_len = payload
+            .len()
+            .checked_sub(tag_len)
+            .ok_or(packet_protection::Error::INTERNAL_ERROR)?;
+        let (cleartext, tag_area) = payload.split_at_mut(cleartext_len);
+        let tag = self
+            .sealer
+            .encrypt_in_place(packet_number, header, cleartext)
+            .map_err(|_| packet_protection::Error::INTERNAL_ERROR)?;
+        tag_area.copy_from_slice(tag.as_ref());
+        Ok(())
+    }
+
+    #[inline]
+    fn open(
+        &self,
+        packet_number: u64,
+        header: &[u8],
+        payload: &mut [u8],
+    ) -> Result<(), packet_protection::Error> {
+        self.opener
+            .decrypt_in_place(packet_number, header, payload)
+            .map(|_| ())
+            .map_err(|_| packet_protection::Error::DECRYPT_ERROR)
+    }
+
+    #[inline]
+    fn tag_len(&self) -> usize {
+        self.sealer.tag_len()
     }
 }
 
@@ -340,9 +421,9 @@ impl crypto::OneRttKey for OneRttKey {
 //# cipher suite.
 // All of the cipher_suites from the current exported list have HP schemes for QUIC
 pub static DEFAULT_CIPHERSUITES: &[SupportedCipherSuite] = &[
-    aws_lc_rs::cipher_suite::TLS13_AES_128_GCM_SHA256,
-    aws_lc_rs::cipher_suite::TLS13_AES_256_GCM_SHA384,
-    aws_lc_rs::cipher_suite::TLS13_CHACHA20_POLY1305_SHA256,
+    provider_suites::TLS13_AES_128_GCM_SHA256,
+    provider_suites::TLS13_AES_256_GCM_SHA384,
+    provider_suites::TLS13_CHACHA20_POLY1305_SHA256,
 ];
 
 #[test]

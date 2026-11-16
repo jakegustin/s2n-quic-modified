@@ -6,7 +6,7 @@ set -u
 LABEL=${1:?label}; shift
 OUT=${OUTROOT:-/mydata/qns-prof}/$LABEL; mkdir -p "$OUT"
 BIN=${BIN:-/users/jgustin/s2n-quic-modified/target-prof/release/s2n-quic-qns}
-IF=ens1f1
+IF=${IF:-ens1f1}
 WARMUP=${WARMUP:-3}     # seconds of traffic before capture starts
 WINDOW=${WINDOW:-8}     # capture window seconds
 IDLE_LIMIT=${IDLE_LIMIT:-300}
