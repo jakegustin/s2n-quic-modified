@@ -4,6 +4,9 @@
 use crate::{client, intercept::Intercept, perf, task, tls, Result};
 use clap::Args;
 use s2n_quic::{client::Connect, provider::event, Client, Connection};
+use std::sync::{Arc, Mutex};
+
+const LATENCY_WARMUP: usize = 1000;
 
 #[derive(Debug, Args)]
 pub struct Perf {
@@ -38,6 +41,9 @@ pub struct Perf {
     #[clap(long, default_value = "1")]
     streams: u64,
 
+    #[clap(long)]
+    latency: bool,
+
     #[clap(flatten)]
     limits: crate::limits::Limits,
 
@@ -70,6 +76,9 @@ impl Perf {
         let mut client = self.client()?;
 
         let mut requests = task::Limiter::new(self.concurrency);
+        let samples = self
+            .latency
+            .then(|| Arc::new(Mutex::new(Vec::<u64>::new())));
 
         let streams = self.streams;
         let send = self.send;
@@ -88,16 +97,21 @@ impl Perf {
             let client = client.clone();
             let connect = connect.clone();
 
+            let samples = samples.clone();
             let task = async move {
                 let connection = client.connect(connect).await?;
 
-                handle_connection(connection, streams, send, receive).await
+                handle_connection(connection, streams, send, receive, samples).await
             };
 
             let _ = requests.spawn(task).await;
         }
 
         while requests.join_next().await.is_none() {}
+
+        if let Some(samples) = samples {
+            report_latency(&samples.lock().unwrap());
+        }
 
         client.wait_idle().await?;
 
@@ -108,12 +122,14 @@ impl Perf {
             streams: u64,
             send: u64,
             receive: u64,
+            samples: Option<Arc<Mutex<Vec<u64>>>>,
         ) -> Result<()> {
             if send == 0 && receive == 0 {
                 return Ok(());
             }
 
             for _ in 0..streams {
+                let start = std::time::Instant::now();
                 let stream = connection.open_bidirectional_stream().await?;
                 let (receive_stream, mut send_stream) = stream.split();
 
@@ -126,6 +142,13 @@ impl Perf {
                 let r = perf::handle_receive_stream(receive_stream);
 
                 let _ = tokio::try_join!(s, r)?;
+
+                if let Some(samples) = &samples {
+                    samples
+                        .lock()
+                        .unwrap()
+                        .push(start.elapsed().as_nanos() as u64);
+                }
             }
 
             Ok(())
@@ -170,4 +193,26 @@ impl Perf {
             &self.congestion_controller,
         )
     }
+}
+
+// Prints p50 and p99 latency of recorded requests in microseconds
+fn report_latency(samples: &[u64]) {
+    let mut samples: Vec<u64> = samples.iter().copied().skip(LATENCY_WARMUP).collect();
+    if samples.is_empty() {
+        println!("LATENCY no samples after the first {LATENCY_WARMUP} requests");
+        return;
+    }
+    samples.sort_unstable();
+
+    let n = samples.len();
+    let percentile = |p: f64| {
+        let rank = ((p / 100.0) * n as f64).ceil() as usize;
+        samples[rank.clamp(1, n) - 1] as f64 / 1000.0
+    };
+
+    println!(
+        "LATENCY_US n={n} p50={:.1} p99={:.1}",
+        percentile(50.0),
+        percentile(99.0)
+    );
 }
