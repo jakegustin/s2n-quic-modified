@@ -5,10 +5,88 @@
 //! of each batch to (fork-join). The socket task waits for the helper before the batch moves
 //! on, so packet order never changes.
 
-use std::sync::{
-    atomic::{AtomicBool, AtomicU64, Ordering},
-    Arc, Mutex, MutexGuard,
+use std::{
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, Mutex, MutexGuard,
+    },
+    time::Instant,
 };
+
+fn stats_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| env::<u32>("S2N_QUIC_OFFLOAD_STATS").unwrap_or(0) != 0)
+}
+
+const REPORT_EVERY: u64 = 100_000;
+
+pub struct BatchStats {
+    on: bool,
+    label: &'static str,
+    created: Instant,
+    batches: u64,
+    segments: u64,
+    own_ns: u64,
+    wait_ns: u64,
+    max_wait_ns: u64,
+}
+
+impl BatchStats {
+    pub fn new(label: &'static str) -> Self {
+        Self {
+            on: stats_enabled(),
+            label,
+            created: Instant::now(),
+            batches: 0,
+            segments: 0,
+            own_ns: 0,
+            wait_ns: 0,
+            max_wait_ns: 0,
+        }
+    }
+
+    #[inline]
+    pub fn now(&self) -> Option<Instant> {
+        self.on.then(Instant::now)
+    }
+
+    #[inline]
+    pub fn record(&mut self, start: Option<Instant>, own_done: Option<Instant>, segments: usize) {
+        let (Some(start), Some(own_done)) = (start, own_done) else {
+            return;
+        };
+        let end = Instant::now();
+        let wait = (end - own_done).as_nanos() as u64;
+        self.batches += 1;
+        self.segments += segments as u64;
+        self.own_ns += (own_done - start).as_nanos() as u64;
+        self.wait_ns += wait;
+        self.max_wait_ns = self.max_wait_ns.max(wait);
+        if self.batches % REPORT_EVERY == 0 {
+            self.report(self.label);
+        }
+    }
+
+    pub fn report(&self, label: &str) {
+        if !self.on || self.batches == 0 {
+            return;
+        }
+        let wall = self.created.elapsed().as_nanos() as f64;
+        let n = self.batches as f64;
+        eprintln!(
+            "crypto-offload {label} stats: batches={} segs/batch={:.1} own={:.0}ns/batch wait={:.0}ns/batch (max {}ns) \
+             crypto-section={:.1}% of task wall (own {:.1}%, wait {:.1}%)",
+            self.batches,
+            self.segments as f64 / n,
+            self.own_ns as f64 / n,
+            self.wait_ns as f64 / n,
+            self.max_wait_ns,
+            100.0 * (self.own_ns + self.wait_ns) as f64 / wall,
+            100.0 * self.own_ns as f64 / wall,
+            100.0 * self.wait_ns as f64 / wall,
+        );
+    }
+}
 
 /// Work handed to a helper
 pub trait Job: Default + Send + 'static {
@@ -27,6 +105,12 @@ struct Shared<J> {
     done: AtomicU64,
     stop: AtomicBool,
     job: Mutex<J>,
+    timing: bool,
+    direction: &'static str,
+    created: Instant,
+    /// Time spent inside `Job::run`, and the number of jobs
+    busy_ns: AtomicU64,
+    jobs: AtomicU64,
 }
 
 impl<J: Job> Worker<J> {
@@ -43,6 +127,11 @@ impl<J: Job> Worker<J> {
             done: AtomicU64::new(0),
             stop: AtomicBool::new(false),
             job: Mutex::new(J::default()),
+            timing: stats_enabled(),
+            direction,
+            created: Instant::now(),
+            busy_ns: AtomicU64::new(0),
+            jobs: AtomicU64::new(0),
         });
 
         let worker = shared.clone();
@@ -79,6 +168,27 @@ impl<J: Job> Worker<J> {
 impl<J: Job> Drop for Worker<J> {
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::Release);
+        if self.shared.timing {
+            self.shared.report();
+        }
+    }
+}
+
+impl<J> Shared<J> {
+    fn report(&self) {
+        let jobs = self.jobs.load(Ordering::Relaxed);
+        if jobs == 0 {
+            return;
+        }
+        let wall = self.created.elapsed().as_nanos() as f64;
+        let busy = self.busy_ns.load(Ordering::Relaxed) as f64;
+        eprintln!(
+            "crypto-offload {} worker stats: jobs={} busy={:.1}% of wall ({:.0}ns/job)",
+            self.direction,
+            jobs,
+            100.0 * busy / wall,
+            busy / jobs as f64,
+        );
     }
 }
 
@@ -100,7 +210,17 @@ impl<J: Job> Shared<J> {
             }
             idle = 0;
             seen = posted;
-            self.job.lock().unwrap().run();
+            if self.timing {
+                let t = Instant::now();
+                self.job.lock().unwrap().run();
+                self.busy_ns
+                    .fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                if self.jobs.fetch_add(1, Ordering::Relaxed) % REPORT_EVERY == REPORT_EVERY - 1 {
+                    self.report();
+                }
+            } else {
+                self.job.lock().unwrap().run();
+            }
             self.done.store(posted, Ordering::Release);
         }
     }

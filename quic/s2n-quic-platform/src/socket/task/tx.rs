@@ -165,7 +165,7 @@ where
 mod offload {
     use crate::{
         message::Message,
-        socket::task::worker::{Job, Segment, Worker},
+        socket::task::worker::{BatchStats, Job, Segment, Worker},
     };
     use s2n_quic_core::crypto::offload::{self, Reader, Registry, Snapshot};
     use std::sync::{
@@ -197,6 +197,7 @@ mod offload {
         reader: Reader,
         segments: Vec<Segment>,
         worker: Option<Worker<SealJob>>,
+        stats: BatchStats,
         sealed: u64,
         failed: u64,
     }
@@ -213,6 +214,7 @@ mod offload {
                 reader: registry.reader(),
                 segments: Vec::with_capacity(256),
                 worker: Worker::spawn("TX"),
+                stats: BatchStats::new("tx"),
                 sealed: 0,
                 failed: 0,
             })
@@ -262,6 +264,7 @@ mod offload {
                 return;
             }
 
+            let started = self.stats.now();
             let snapshot = self.reader.snapshot_arc();
 
             // split only if there is enough work to pay for the hand-off
@@ -285,11 +288,13 @@ mod offload {
             self.sealed += sealed;
             self.failed += failed;
 
+            let own_done = self.stats.now();
             if split < self.segments.len() {
                 let job = self.worker.as_mut().unwrap().wait();
                 self.sealed += job.sealed;
                 self.failed += job.failed;
             }
+            self.stats.record(started, own_done, self.segments.len());
 
             if first && self.sealed > 0 {
                 eprintln!("crypto-offload tx: first packet sealed");
@@ -325,6 +330,7 @@ mod offload {
             let sealed = SEALED.fetch_add(self.sealed, Ordering::Relaxed) + self.sealed;
             let failed = FAILED.fetch_add(self.failed, Ordering::Relaxed) + self.failed;
             eprintln!("crypto-offload tx: sealed={sealed} failed={failed}");
+            self.stats.report("tx");
         }
     }
 }

@@ -208,7 +208,7 @@ where
 mod offload {
     use crate::{
         message::Message,
-        socket::task::worker::{Job, Segment, Worker},
+        socket::task::worker::{BatchStats, Job, Segment, Worker},
     };
     use s2n_quic_core::{
         crypto::offload::{self, OpenError, Reader, Registry, RxState, Snapshot},
@@ -283,6 +283,7 @@ mod offload {
         opened: Vec<bool>,
         masks: Vec<u64>,
         worker: Option<Worker<OpenJob>>,
+        stats: BatchStats,
         count: u64,
         /// AEAD failures (the inline path then retries the packet)
         failed: u64,
@@ -301,6 +302,7 @@ mod offload {
                 opened: Vec::with_capacity(256),
                 masks: Vec::with_capacity(256),
                 worker: Worker::spawn("RX"),
+                stats: BatchStats::new("rx"),
                 count: 0,
                 failed: 0,
             })
@@ -343,6 +345,7 @@ mod offload {
                 return;
             }
 
+            let started = self.stats.now();
             let split = match self.worker.as_ref() {
                 Some(_) if self.items.len() >= 4 => self.items.len() / 2,
                 _ => self.items.len(),
@@ -385,12 +388,14 @@ mod offload {
             let before = self.count;
             mark(&self.items[..split], &self.opened, &mut self.count);
 
+            let own_done = self.stats.now();
             if split < self.items.len() {
                 let job = self.worker.as_mut().unwrap().wait();
                 mark(&self.items[split..], &job.opened, &mut self.count);
                 self.failed += job.failed;
                 self.state.merge(&job.state);
             }
+            self.stats.record(started, own_done, self.items.len());
 
             for (entry, mask) in entries.iter_mut().zip(self.masks.iter()) {
                 if let Some(meta) = entry.offload_meta() {
@@ -415,6 +420,7 @@ mod offload {
             let opened = OPENED.fetch_add(self.count, Ordering::Relaxed) + self.count;
             let failed = FAILED.fetch_add(self.failed, Ordering::Relaxed) + self.failed;
             eprintln!("crypto-offload rx: opened={opened} failed={failed}");
+            self.stats.report("rx");
         }
     }
 }
