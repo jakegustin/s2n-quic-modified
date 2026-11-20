@@ -88,6 +88,79 @@ impl BatchStats {
     }
 }
 
+pub struct RingStats {
+    on: bool,
+    label: &'static str,
+    capacity: u32,
+    created: Instant,
+    empty: u64,
+    buckets: [u64; 4],
+    fill_sum: u64,
+    ready: u64,
+}
+
+impl RingStats {
+    pub fn new(label: &'static str, capacity: u32) -> Self {
+        Self {
+            on: stats_enabled(),
+            label,
+            capacity: capacity.max(1),
+            created: Instant::now(),
+            empty: 0,
+            buckets: [0; 4],
+            fill_sum: 0,
+            ready: 0,
+        }
+    }
+
+    #[inline]
+    pub fn record(&mut self, fill: u32) {
+        if !self.on {
+            return;
+        }
+        if fill == 0 {
+            self.empty += 1;
+            return;
+        }
+        let pct = fill as u64 * 100 / self.capacity as u64;
+        let b = match pct {
+            0..=9 => 0,
+            10..=49 => 1,
+            50..=89 => 2,
+            _ => 3,
+        };
+        self.buckets[b] += 1;
+        self.fill_sum += fill as u64;
+        self.ready += 1;
+        if self.ready % REPORT_EVERY == 0 {
+            self.report();
+        }
+    }
+
+    pub fn report(&self) {
+        if !self.on || self.ready == 0 {
+            return;
+        }
+        let n = self.ready as f64;
+        let total = (self.ready + self.empty) as f64;
+        eprintln!(
+            "crypto-offload {} ring stats: capacity={} samples={} empty={:.1}% avg-fill-when-ready={:.1} ({:.1}% of cap) \
+             fill<10%={:.1}% 10-50%={:.1}% 50-90%={:.1}% >=90%={:.1}% (of non-empty) wall={:.1}s",
+            self.label,
+            self.capacity,
+            self.ready + self.empty,
+            100.0 * self.empty as f64 / total,
+            self.fill_sum as f64 / n,
+            100.0 * self.fill_sum as f64 / n / self.capacity as f64,
+            100.0 * self.buckets[0] as f64 / n,
+            100.0 * self.buckets[1] as f64 / n,
+            100.0 * self.buckets[2] as f64 / n,
+            100.0 * self.buckets[3] as f64 / n,
+            self.created.elapsed().as_secs_f64(),
+        );
+    }
+}
+
 /// Work handed to a helper
 pub trait Job: Default + Send + 'static {
     fn run(&mut self);

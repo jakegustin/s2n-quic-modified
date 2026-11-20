@@ -1,6 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::socket::task::worker::RingStats;
 use crate::{
     message::Message,
     socket::{ring::Producer, stats, task::events},
@@ -36,6 +37,7 @@ pub struct Receiver<T: Message, S: Socket<T>> {
     io_cooldown: Cooldown,
     stats: stats::Sender,
     has_registered_drop_waker: bool,
+    ring_stats: RingStats,
     /// crypto-offload: present if this task opens packets for the endpoint
     offload: Option<offload::RxOpener>,
 }
@@ -57,6 +59,7 @@ where
         cooldown: Cooldown,
         stats: stats::Sender,
     ) -> Self {
+        let ring_stats = RingStats::new("rx", ring.capacity());
         Self {
             ring,
             rx,
@@ -65,6 +68,7 @@ where
             io_cooldown: cooldown,
             stats,
             has_registered_drop_waker: false,
+            ring_stats,
             offload: offload::RxOpener::new::<T>(),
         }
     }
@@ -83,6 +87,9 @@ where
                     Poll::Pending => 0,
                 }
             };
+
+            let capacity = self.ring.capacity();
+            self.ring_stats.record(capacity.saturating_sub(count));
 
             // if the number of free slots increased since last time then yield
             if count > 0 {
