@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Turn syms_raw.tsv (perf report) + mpstat.txt into data.json for the report.
-Buckets use the same regexes as analyze.sh so numbers match the handoff."""
+Buckets use the same regexes as scripts/legacy/analyze.sh so numbers match the handoff."""
 import re, json, sys, collections
 
 import os
