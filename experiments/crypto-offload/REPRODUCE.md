@@ -78,9 +78,16 @@ Each bulk run prints one line:
   silently fell back to inline crypto. Runs without offload (A, B, T) show no counters.
 - The capture files for each run (`mpstat.txt`, `pidstat.txt`, `perf.data`, `server.log`, `client.log`, ...) are in
   `$ROOT/<phase>/<label>/`. The latency lines (`LATENCY_US n=... p50=... p99=...`) are in `$ROOT/latency/*.client.log`.
-- Figures from the throughput, latency, stats, window and profile phases:
-  `cd plots; RAW=<ROOT> python3 prep_rerun.py; python3 make_bottleneck_plots.py`. Both scripts write to fixed paths,
-  `data/rerun-2026-11-19/summary.json` and `figures/16-22_*.png`, replacing the files there.
+- Figures from the throughput, latency, stats, window and profile phases (run all five with the same `ROOT` first):
+
+  ```
+  cd plots
+  RAW=<ROOT> SUMMARY=<ROOT>/summary.json python3 prep_rerun.py
+  SUMMARY=<ROOT>/summary.json QNS_FIGS=<ROOT>/figures python3 make_bottleneck_plots.py
+  ```
+
+  This writes figures 16-22 to `<ROOT>/figures/`. Without `SUMMARY` and `QNS_FIGS`, the scripts write into the repo's
+  `data/` and `figures/` instead.
 
 ## Limitations
 

@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# how to use: experiment.sh <phase>     (on node 0; with no phase it lists them; see HANDOFF.md section 5)
+# how to use: experiment.sh <phase>     (on node 0; with no phase it lists them; see REPRODUCE.md)
 # env:   ROOT (default $DATA/results/rerun), REPS (3, configurations interleaved),
 #        MTU_LABEL / BUF_LABEL (MTU and buffer tags in run labels; set the MTU itself first)
 source "$(dirname "$0")/lib.sh"
@@ -270,7 +270,7 @@ phase=$1
 if [ -z "$phase" ] || [[ " $PHASES " != *" $phase "* ]]; then
   echo "usage: $0 <phase>"
   echo "phases: $PHASES"
-  echo "(see HANDOFF.md section 5 for what each one measures)"
+  echo "(see REPRODUCE.md for what each one measures)"
   exit 1
 fi
 
