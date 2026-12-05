@@ -216,7 +216,7 @@ impl Io {
                 let (producer, consumer) = socket::ring::pair(entries, payload_len);
                 consumers.push(consumer);
 
-                handle.spawn(task::rx(
+                spawn_io(&handle, "RX", task::rx(
                     prioritized_socket,
                     Some(rx_socket),
                     producer,
@@ -232,7 +232,7 @@ impl Io {
 
                     // spawn a task that actually reads from the socket into the ring buffer
                     if idx + 1 == rx_socket_count {
-                        handle.spawn(task::rx(
+                        spawn_io(&handle, "RX", task::rx(
                             rx_socket,
                             None,
                             producer,
@@ -242,7 +242,7 @@ impl Io {
                         break;
                     } else {
                         let rx_socket = rx_socket.try_clone()?;
-                        handle.spawn(task::rx(
+                        spawn_io(&handle, "RX", task::rx(
                             rx_socket,
                             None,
                             producer,
@@ -292,7 +292,7 @@ impl Io {
 
                 // spawn a task that actually flushes the ring buffer to the socket
                 if idx + 1 == tx_socket_count {
-                    handle.spawn(task::tx(
+                    spawn_io(&handle, "TX", task::tx(
                         tx_socket,
                         consumer,
                         gso.clone(),
@@ -302,7 +302,7 @@ impl Io {
                     break;
                 } else {
                     let tx_socket = tx_socket.try_clone()?;
-                    handle.spawn(task::tx(
+                    spawn_io(&handle, "TX", task::tx(
                         tx_socket,
                         consumer,
                         gso.clone(),
@@ -344,6 +344,56 @@ fn convert_addr_to_std(addr: socket2::SockAddr) -> io::Result<std::net::SocketAd
 
 fn parse_env<T: core::str::FromStr>(name: &str) -> Option<T> {
     std::env::var(name).ok().and_then(|v| v.parse().ok())
+}
+
+/// crypto-offload step 4: runs a socket task on its own OS thread (with its own single-threaded
+/// tokio runtime) when `S2N_QUIC_IO_THREADS=1`, optionally pinned to the CPU given in
+/// `S2N_QUIC_IO_{RX,TX}_CPU`. Otherwise the task is spawned on `handle` as before.
+fn spawn_io<F>(handle: &Handle, direction: &'static str, task: F)
+where
+    F: core::future::Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    if parse_env::<u32>("S2N_QUIC_IO_THREADS").unwrap_or(0) != 1 {
+        handle.spawn(task);
+        return;
+    }
+
+    let cpu = parse_env::<usize>(&format!("S2N_QUIC_IO_{direction}_CPU"));
+
+    std::thread::Builder::new()
+        .name(format!("s2n-quic-{}", direction.to_lowercase()))
+        .spawn(move || {
+            if let Some(cpu) = cpu {
+                pin_current_thread(cpu, direction);
+            }
+            eprintln!("s2n-quic io thread {direction}: started, cpu={cpu:?}");
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("could not build the IO thread runtime");
+            runtime.block_on(task);
+        })
+        .expect("could not spawn the IO thread");
+}
+
+#[cfg(target_os = "linux")]
+fn pin_current_thread(cpu: usize, direction: &str) {
+    unsafe {
+        let mut set: libc::cpu_set_t = core::mem::zeroed();
+        libc::CPU_SET(cpu, &mut set);
+        if libc::sched_setaffinity(0, core::mem::size_of::<libc::cpu_set_t>(), &set) != 0 {
+            eprintln!(
+                "s2n-quic io thread {direction}: could not pin to cpu {cpu}: {}",
+                std::io::Error::last_os_error()
+            );
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn pin_current_thread(_cpu: usize, direction: &str) {
+    eprintln!("s2n-quic io thread {direction}: pinning is only supported on linux");
 }
 
 pub fn cooldown(direction: &str) -> Cooldown {

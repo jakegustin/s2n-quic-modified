@@ -93,6 +93,7 @@ impl MessageTrait for Message {
     ) -> Option<message::RxMessage<'_, Self::Handle>> {
         let path = self.handle;
         let header = datagram::Header {
+            offload_decrypted: false,
             path,
             ecn: self.ecn,
         };

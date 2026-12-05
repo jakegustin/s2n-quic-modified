@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 mod events;
+pub(crate) mod worker;
 pub mod rx;
 pub mod tx;
 

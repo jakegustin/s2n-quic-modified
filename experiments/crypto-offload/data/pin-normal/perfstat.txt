@@ -1,0 +1,13 @@
+# started on Sun Nov  1 11:06:43 2026
+
+
+ Performance counter stats for process id '69464':
+
+    24,377,421,044      cycles                                                      
+    45,266,211,824      instructions              #    1.86  insn per cycle         
+           335,502      cache-misses                                                
+               146      context-switches                                            
+                 0      cpu-migrations                                              
+
+       8.001460035 seconds time elapsed
+

@@ -129,3 +129,48 @@ impl fmt::Debug for NegotiatedCipherSuite {
         dispatch!(self, |cipher| cipher.fmt(f))
     }
 }
+
+/// crypto-offload: thread-safe copy of a [`NegotiatedCipherSuite`]'s AEAD key
+#[cfg(not(feature = "fips"))]
+#[allow(non_camel_case_types, clippy::all)]
+pub enum NegotiatedOffload {
+    TLS_AES_256_GCM_SHA384(crate::cipher_suite::aes256_gcm::Offload),
+    TLS_CHACHA20_POLY1305_SHA256(crate::cipher_suite::chacha20_poly1305::Offload),
+    TLS_AES_128_GCM_SHA256(crate::cipher_suite::aes128_gcm::Offload),
+}
+
+#[cfg(not(feature = "fips"))]
+impl NegotiatedCipherSuite {
+    pub fn offload(&self) -> NegotiatedOffload {
+        match self {
+            Self::TLS_AES_256_GCM_SHA384(c) => NegotiatedOffload::TLS_AES_256_GCM_SHA384(c.offload()),
+            Self::TLS_CHACHA20_POLY1305_SHA256(c) => {
+                NegotiatedOffload::TLS_CHACHA20_POLY1305_SHA256(c.offload())
+            }
+            Self::TLS_AES_128_GCM_SHA256(c) => NegotiatedOffload::TLS_AES_128_GCM_SHA256(c.offload()),
+        }
+    }
+}
+
+#[cfg(not(feature = "fips"))]
+impl NegotiatedOffload {
+    #[inline]
+    pub fn seal(
+        &self,
+        packet_number: u64,
+        header: &[u8],
+        payload: &mut [u8],
+    ) -> Result<(), packet_protection::Error> {
+        dispatch!(self, |key| key.seal(packet_number, header, payload))
+    }
+
+    #[inline]
+    pub fn open(
+        &self,
+        packet_number: u64,
+        header: &[u8],
+        payload: &mut [u8],
+    ) -> Result<(), packet_protection::Error> {
+        dispatch!(self, |key| key.open(packet_number, header, payload))
+    }
+}

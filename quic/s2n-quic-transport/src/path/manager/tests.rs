@@ -735,6 +735,7 @@ fn test_adding_new_path() {
 
     // Trigger:
     let datagram = DatagramInfo {
+        offload_decrypted: false,
         timestamp: NoopClock {}.get_time(),
         payload_len: 0,
         ecn: ExplicitCongestionNotification::default(),
@@ -798,6 +799,7 @@ fn do_not_add_new_path_if_handshake_not_confirmed() {
 
     // Trigger:
     let datagram = DatagramInfo {
+        offload_decrypted: false,
         timestamp: NoopClock {}.get_time(),
         payload_len: 0,
         ecn: ExplicitCongestionNotification::default(),
@@ -863,6 +865,7 @@ fn do_not_add_new_path_if_client() {
 
     // Trigger:
     let datagram = DatagramInfo {
+        offload_decrypted: false,
         timestamp: NoopClock {}.get_time(),
         payload_len: 0,
         ecn: ExplicitCongestionNotification::default(),
@@ -958,6 +961,7 @@ fn limit_number_of_connection_migrations() {
         let new_addr = RemoteAddress::from(new_addr);
         let now = NoopClock {}.get_time();
         let datagram = DatagramInfo {
+            offload_decrypted: false,
             timestamp: now,
             payload_len: 0,
             ecn: ExplicitCongestionNotification::default(),
@@ -1033,6 +1037,7 @@ fn active_connection_migration_disabled() {
     let new_cid_2 = connection::LocalId::try_from_bytes(b"id03").unwrap();
     let now = NoopClock {}.get_time();
     let mut datagram = DatagramInfo {
+        offload_decrypted: false,
         timestamp: now,
         payload_len: 0,
         ecn: ExplicitCongestionNotification::default(),
@@ -1147,6 +1152,7 @@ fn connection_migration_challenge_behavior() {
     let new_addr = RemoteAddress::from(new_addr);
     let now = NoopClock {}.get_time();
     let datagram = DatagramInfo {
+        offload_decrypted: false,
         timestamp: now,
         payload_len: 0,
         ecn: ExplicitCongestionNotification::default(),
@@ -1244,6 +1250,7 @@ fn connection_migration_use_max_ack_delay_from_active_path() {
     let new_addr = RemoteAddress::from(new_addr);
     let now = NoopClock {}.get_time();
     let datagram = DatagramInfo {
+        offload_decrypted: false,
         timestamp: now,
         payload_len: 0,
         ecn: ExplicitCongestionNotification::default(),
@@ -1326,6 +1333,7 @@ fn connection_migration_new_path_abandon_timer() {
     let new_addr = RemoteAddress::from(new_addr);
     let now = NoopClock {}.get_time();
     let datagram = DatagramInfo {
+        offload_decrypted: false,
         timestamp: now,
         payload_len: 0,
         ecn: ExplicitCongestionNotification::default(),
@@ -1585,6 +1593,7 @@ fn temporary_until_authenticated() {
     let mut publisher = Publisher::snapshot();
     let now = NoopClock {}.get_time();
     let datagram = DatagramInfo {
+        offload_decrypted: false,
         timestamp: now,
         payload_len: 0,
         ecn: ExplicitCongestionNotification::default(),

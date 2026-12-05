@@ -14,6 +14,12 @@ impl MessageTrait for mmsghdr {
     const SUPPORTS_GSO: bool = libc::msghdr::SUPPORTS_GSO;
     const SUPPORTS_ECN: bool = libc::msghdr::SUPPORTS_ECN;
     const SUPPORTS_FLOW_LABELS: bool = libc::msghdr::SUPPORTS_FLOW_LABELS;
+    const SUPPORTS_OFFLOAD: bool = libc::msghdr::SUPPORTS_OFFLOAD;
+
+    #[inline]
+    fn offload_meta(&mut self) -> Option<&mut super::OffloadMeta> {
+        self.msg_hdr.offload_meta()
+    }
 
     #[inline]
     fn alloc(entries: u32, payload_len: u32, offset: usize) -> super::Storage {

@@ -4,8 +4,12 @@
 use crate::{aws_lc_aead as aead, hkdf};
 use core::fmt;
 use s2n_quic_core::crypto::{self, HeaderProtectionMask};
+use std::sync::Arc;
 
-pub struct HeaderKey(pub(crate) aead::quic::HeaderProtectionKey);
+// crypto-offload: the key is behind an `Arc` so the 1-RTT header key can be shared with the
+// offload threads without re-deriving it (header protection keys don't change on key updates).
+#[derive(Clone)]
+pub struct HeaderKey(pub(crate) Arc<aead::quic::HeaderProtectionKey>);
 
 impl crypto::HeaderKey for HeaderKey {
     #[inline]
@@ -45,7 +49,7 @@ impl HeaderKey {
 
         let key = aead::quic::HeaderProtectionKey::new(alg, bytes.as_ref())
             .expect("header secret length already checked");
-        Self(key)
+        Self(Arc::new(key))
     }
 
     #[inline]
@@ -64,11 +68,11 @@ impl fmt::Debug for HeaderKey {
 
 impl From<aead::quic::HeaderProtectionKey> for HeaderKey {
     fn from(key: aead::quic::HeaderProtectionKey) -> Self {
-        Self(key)
+        Self(Arc::new(key))
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct HeaderKeyPair {
     pub(crate) sealer: HeaderKey,
     pub(crate) opener: HeaderKey,

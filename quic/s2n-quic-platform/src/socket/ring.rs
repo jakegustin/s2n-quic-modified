@@ -126,6 +126,10 @@ unsafe impl<T: Message> Send for Consumer<T> {}
 unsafe impl<T: Message> Sync for Consumer<T> {}
 
 impl<T: Message> Consumer<T> {
+    pub fn capacity(&self) -> u32 {
+        self.cursor.capacity()
+    }
+
     /// Acquires ready-to-consume messages from the producer
     #[inline]
     pub fn acquire(&mut self, watermark: u32) -> u32 {
@@ -225,6 +229,10 @@ unsafe impl<T: Message> Send for Producer<T> {}
 unsafe impl<T: Message> Sync for Producer<T> {}
 
 impl<T: Message> Producer<T> {
+    pub fn capacity(&self) -> u32 {
+        self.cursor.capacity()
+    }
+
     /// Acquires capacity for sending messages to the consumer
     #[inline]
     pub fn acquire(&mut self, watermark: u32) -> u32 {

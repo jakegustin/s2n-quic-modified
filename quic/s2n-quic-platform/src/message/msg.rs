@@ -34,6 +34,17 @@ impl MessageTrait for msghdr {
     const SUPPORTS_GSO: bool = features::gso::IS_SUPPORTED;
     const SUPPORTS_ECN: bool = features::tos::IS_SUPPORTED;
     const SUPPORTS_FLOW_LABELS: bool = true;
+    const SUPPORTS_OFFLOAD: bool = true;
+
+    #[inline]
+    fn offload_meta(&mut self) -> Option<&mut super::OffloadMeta> {
+        debug_assert!(!self.msg_iov.is_null());
+        unsafe {
+            // Safety: every entry's `msg_iov` points at the `iovec` field of its `Header`, which
+            // is the first field of the `#[repr(C)]` struct (see `Header::update`)
+            Some(&mut (*(self.msg_iov as *mut Header)).offload)
+        }
+    }
 
     #[inline]
     fn alloc(entries: u32, payload_len: u32, offset: usize) -> super::Storage {
@@ -65,6 +76,11 @@ impl MessageTrait for msghdr {
     unsafe fn reset(&mut self, mtu: usize) {
         // reset the payload
         self.set_payload_len(mtu);
+
+        // crypto-offload: nothing is deferred until a message is written
+        if let Some(meta) = self.offload_meta() {
+            *meta = Default::default();
+        }
 
         // reset the address
         self.set_remote_address(&SocketAddress::IpV6(Default::default()));
@@ -177,6 +193,16 @@ impl MessageTrait for msghdr {
         debug_assert!(len <= max_len);
         let len = len.min(max_len);
 
+        // crypto-offload: record whether the first segment needs sealing, and the segment size
+        // for any GSO segments that follow
+        let offload_seal = message.offload_seal();
+        if let Some(meta) = self.offload_meta() {
+            *meta = super::OffloadMeta {
+                mask: offload_seal as u64,
+                segment_size: len as u16,
+            };
+        }
+
         debug_assert_eq!(
             cmsg::MAX_LEN,
             self.msg_controllen as _,
@@ -280,10 +306,15 @@ fn layout<T: Copy + Sized>(
 }
 
 /// A structure for holding data pointed to in the [`libc::msghdr`] struct.
+///
+/// `#[repr(C)]` with `iovec` first, so a message's `msg_iov` pointer is also a pointer to its
+/// `Header` (used for the crypto-offload metadata).
+#[repr(C)]
 struct Header {
     pub iovec: iovec,
     pub msg_name: sockaddr_in6,
     pub cmsg: cmsg::Storage<{ cmsg::MAX_LEN }>,
+    pub offload: super::OffloadMeta,
 }
 
 impl Header {

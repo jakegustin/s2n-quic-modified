@@ -3287,6 +3287,7 @@ fn helper_ack_packets_on_path(
     );
 
     let datagram = DatagramInfo {
+        offload_decrypted: false,
         timestamp: ack_receive_time,
         payload_len: 0,
         ecn: Default::default(),
@@ -3514,6 +3515,7 @@ fn helper_generate_multi_path_manager(
     // insert and confirm we have two paths
     {
         let datagram = DatagramInfo {
+            offload_decrypted: false,
             timestamp: clock.get_time(),
             payload_len: 0,
             ecn: ExplicitCongestionNotification::default(),

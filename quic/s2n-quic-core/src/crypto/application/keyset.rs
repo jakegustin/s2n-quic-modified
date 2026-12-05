@@ -67,6 +67,17 @@ pub struct KeySet<K> {
 
     /// The highest packet number observed in the current key phase.
     highest_packet_number: Option<PacketNumber>,
+
+    /// crypto-offload: key-update generation of the key stored for each phase
+    generations: [u16; 2],
+
+    /// crypto-offload: present while this connection's keys are registered for offload
+    #[cfg(feature = "std")]
+    offload: Option<crate::crypto::offload::Handle>,
+
+    /// crypto-offload: last destination connection ID passed to the registry
+    #[cfg(feature = "std")]
+    offload_rx_cid: Option<std::boxed::Box<[u8]>>,
 }
 
 impl<K: OneRttKey> KeySet<K> {
@@ -102,6 +113,62 @@ impl<K: OneRttKey> KeySet<K> {
             limits,
             lowest_packet_number: None,
             highest_packet_number: None,
+            generations: [0, 1],
+            #[cfg(feature = "std")]
+            offload: None,
+            #[cfg(feature = "std")]
+            offload_rx_cid: None,
+        }
+    }
+
+    /// crypto-offload: registers thread-safe copies of this connection's keys, if offload is
+    /// enabled (`S2N_QUIC_CRYPTO_OFFLOAD=1`), the provider supports it, and no other connection
+    /// is registered. Returns `true` if the keys were registered.
+    #[cfg(feature = "std")]
+    pub fn enable_offload(
+        &mut self,
+        header_key: Option<std::sync::Arc<dyn crate::crypto::offload::OffloadHeaderKey>>,
+    ) -> bool {
+        use crate::crypto::offload::{self, PhaseKey, Registry};
+
+        if self.offload.is_some() || !offload::is_enabled() {
+            return self.offload.is_some();
+        }
+        let Some(header_key) = header_key else {
+            return false;
+        };
+
+        let mut keys: [Option<PhaseKey>; 2] = [None, None];
+        for phase in [KeyPhase::Zero, KeyPhase::One] {
+            let Some(key) = self.crypto[phase].key().offload_key() else {
+                return false;
+            };
+            keys[phase as u8 as usize] = Some(PhaseKey {
+                generation: self.generations[phase as u8 as usize],
+                key,
+            });
+        }
+
+        self.offload = Registry::global().register(header_key, keys);
+        self.offload.is_some()
+    }
+
+    /// crypto-offload: if sealing of a packet in `phase` may be deferred to the TX socket task,
+    /// returns the key generation to record in the packet's metadata
+    #[inline]
+    pub fn offload_tx_generation(&self, phase: KeyPhase) -> Option<u16> {
+        #[cfg(feature = "std")]
+        {
+            self.offload.as_ref()?;
+            if !crate::crypto::offload::Registry::global().is_tx_ready() {
+                return None;
+            }
+            Some(self.generations[phase as u8 as usize])
+        }
+        #[cfg(not(feature = "std"))]
+        {
+            let _ = phase;
+            None
         }
     }
 
@@ -127,7 +194,26 @@ impl<K: OneRttKey> KeySet<K> {
 
         let next_key = self.active_key().derive_next_key();
         let next_phase = KeyPhase::next_phase(self.key_phase);
+        let next_generation = self.generation.wrapping_add(1);
+
+        #[cfg(feature = "std")]
+        if let Some(handle) = self.offload.as_ref() {
+            match next_key.offload_key() {
+                Some(key) => handle.set_key(
+                    next_phase,
+                    crate::crypto::offload::PhaseKey {
+                        generation: next_generation,
+                        key,
+                    },
+                ),
+                // can't happen for a provider that supported offload at registration; stop
+                // offloading rather than leave a stale key registered
+                None => self.offload = None,
+            }
+        }
+
         self.crypto[next_phase] = limited::Key::new(next_key);
+        self.generations[next_phase as u8 as usize] = next_generation;
     }
 
     /// Set the timer to derive a new key after timestamp
@@ -144,10 +230,54 @@ impl<K: OneRttKey> KeySet<K> {
     /// enforced.
     ///
     /// Returns the decrypted packet and generation if the key phase was rotated.
+    #[inline]
     pub fn decrypt_packet<'a>(
         &mut self,
         packet: EncryptedShort<'a>,
         pto: Timestamp,
+    ) -> Result<(CleartextShort<'a>, Option<u16>), ProcessingError> {
+        self.decrypt_packet_with(packet, pto, |packet, key| packet.decrypt(key))
+    }
+
+    /// crypto-offload: same bookkeeping as [`Self::decrypt_packet`] for a packet the RX socket
+    /// task already decrypted
+    #[inline]
+    pub fn decrypt_offloaded_packet<'a>(
+        &mut self,
+        packet: EncryptedShort<'a>,
+        pto: Timestamp,
+    ) -> Result<(CleartextShort<'a>, Option<u16>), ProcessingError> {
+        self.decrypt_packet_with(packet, pto, |packet, key| {
+            packet.assume_decrypted(key.tag_len())
+        })
+    }
+
+    /// crypto-offload: tells the RX stage which destination connection ID the peer uses.
+    /// Cheap when the ID is unchanged.
+    #[inline]
+    pub fn offload_observe_rx_cid(&mut self, cid: &[u8]) {
+        #[cfg(feature = "std")]
+        if let Some(handle) = self.offload.as_ref() {
+            if self.offload_rx_cid.as_deref() != Some(cid) {
+                handle.set_rx_cid(cid);
+                self.offload_rx_cid = Some(cid.into());
+            }
+        }
+        #[cfg(not(feature = "std"))]
+        let _ = cid;
+    }
+
+    /// Tag length of the 1-RTT keys
+    #[inline]
+    pub fn tag_len(&self) -> usize {
+        self.active_key().key().tag_len()
+    }
+
+    fn decrypt_packet_with<'a>(
+        &mut self,
+        packet: EncryptedShort<'a>,
+        pto: Timestamp,
+        decrypt: impl FnOnce(EncryptedShort<'a>, &K) -> Result<CleartextShort<'a>, ProcessingError>,
     ) -> Result<(CleartextShort<'a>, Option<u16>), ProcessingError> {
         let packet_phase = packet.key_phase();
         let packet_number = packet.packet_number;
@@ -163,7 +293,7 @@ impl<K: OneRttKey> KeySet<K> {
         // adjacent (retired or next) key when it differs.
         let key = &mut self.crypto[packet_phase];
 
-        let result = packet.decrypt(key.key_mut());
+        let result = decrypt(packet, key.key());
 
         key.on_packet_decryption();
 

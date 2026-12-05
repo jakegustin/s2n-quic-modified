@@ -9,7 +9,7 @@ use s2n_quic_core::{
 };
 use zeroize::{Zeroize, Zeroizing};
 
-mod negotiated;
+pub(crate) mod negotiated;
 mod ring;
 use self::ring as platform;
 
@@ -31,7 +31,7 @@ macro_rules! impl_cipher_suite {
         $integrity_limit:expr,
         $test_name:ident
     ) => {
-        mod $lower {
+        pub(crate) mod $lower {
             use super::*;
 
             pub const KEY_LEN: usize = $cipher_key_len;
@@ -100,6 +100,77 @@ macro_rules! impl_cipher_suite {
 
                 fn new_header_key(secret: &hkdf::Prk) -> HeaderKey {
                     HeaderKey::new::<{ KEY_LEN }>(secret, &$hp_label, &$header_protection)
+                }
+            }
+
+            /// crypto-offload: an independent copy of this cipher suite's AEAD key and IV that
+            /// seals with `&self`, so it can be shared by several threads.
+            #[cfg(not(feature = "fips"))]
+            pub struct Offload {
+                iv: iv::Iv,
+                key: Key,
+            }
+
+            #[cfg(not(feature = "fips"))]
+            impl $name {
+                /// Derives an offload copy from the same secret as this key
+                pub fn offload(&self) -> Offload {
+                    let key = {
+                        let secret = Self::new_key_secret(&self.secret);
+                        Key::new(&*secret)
+                    };
+                    Offload {
+                        iv: Self::new_iv(&self.secret),
+                        key,
+                    }
+                }
+            }
+
+            #[cfg(not(feature = "fips"))]
+            impl Offload {
+                #[inline]
+                pub fn seal(
+                    &self,
+                    packet_number: u64,
+                    header: &[u8],
+                    payload: &mut [u8],
+                ) -> Result<(), packet_protection::Error> {
+                    let nonce = self.iv.nonce(packet_number);
+                    let payload_len = payload
+                        .len()
+                        .checked_sub(TAG_LEN)
+                        .ok_or(packet_protection::Error::INTERNAL_ERROR)?;
+                    let (payload, tag) = payload.split_at_mut(payload_len);
+                    tag.copy_from_slice(&self.key.seal_shared(&nonce, header, payload)?);
+                    Ok(())
+                }
+
+                #[inline]
+                pub fn open(
+                    &self,
+                    packet_number: u64,
+                    header: &[u8],
+                    payload: &mut [u8],
+                ) -> Result<(), packet_protection::Error> {
+                    let nonce = self.iv.nonce(packet_number);
+                    let payload_len = payload
+                        .len()
+                        .checked_sub(TAG_LEN)
+                        .ok_or(packet_protection::Error::DECRYPT_ERROR)?;
+                    let (payload, tag) = payload.split_at_mut(payload_len);
+                    let tag: &[u8; TAG_LEN] = (&tag[..])
+                        .try_into()
+                        .map_err(|_| packet_protection::Error::DECRYPT_ERROR)?;
+                    self.key.decrypt(&nonce, header, payload, tag)?;
+                    Ok(())
+                }
+            }
+
+            #[cfg(not(feature = "fips"))]
+            impl Drop for Offload {
+                fn drop(&mut self) {
+                    self.iv.zeroize();
+                    self.key.zeroize();
                 }
             }
 

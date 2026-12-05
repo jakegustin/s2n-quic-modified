@@ -154,6 +154,14 @@ pub trait Message {
 
     /// Writes the payload of the message to an output buffer
     fn write_payload(&mut self, buffer: PayloadBuffer, gso_offset: usize) -> Result<usize, Error>;
+
+    /// crypto-offload: returns `true` if the payload written by the last `write_payload` call is a
+    /// cleartext short packet that the TX socket task must seal before sending
+    /// (see [`crate::crypto::offload`]).
+    #[inline]
+    fn offload_seal(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Debug)]

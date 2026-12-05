@@ -10,6 +10,10 @@ use crate::{
 pub struct Header<Path> {
     pub path: Path,
     pub ecn: ExplicitCongestionNotification,
+    /// crypto-offload: the datagram's (only) packet is a short packet that the RX socket task
+    /// already authenticated and decrypted; its packet number is in the freed tag space.
+    /// Set only by the platform, never derived from packet bytes.
+    pub offload_decrypted: bool,
 }
 
 /// Metadata for a datagram sent/received over the network
@@ -21,6 +25,8 @@ pub struct DatagramInfo {
     pub destination_connection_id: connection::LocalId,
     pub destination_connection_id_classification: connection::id::Classification,
     pub source_connection_id: Option<connection::PeerId>,
+    /// crypto-offload: see [`Header::offload_decrypted`]
+    pub offload_decrypted: bool,
 }
 
 /// Additional metadata for a datagram sent/received over the network

@@ -105,7 +105,15 @@ impl<Config: endpoint::Config> ApplicationSpace<Config> {
         datagram_manager: datagram::Manager<Config>,
         dc_manager: dc::Manager<Config>,
     ) -> Self {
-        let key_set = KeySet::new(key, Self::key_limits());
+        #[allow(unused_mut)]
+        let mut key_set = KeySet::new(key, Self::key_limits());
+
+        // crypto-offload: register thread-safe key copies (no-op unless S2N_QUIC_CRYPTO_OFFLOAD=1)
+        #[cfg(feature = "std")]
+        {
+            use s2n_quic_core::crypto::OneRttHeaderKey as _;
+            key_set.enable_offload(header_key.offload_header_key());
+        }
 
         Self {
             tx_packet_numbers: TxPacketNumbers::new(PacketNumberSpace::ApplicationData, now),
@@ -233,6 +241,15 @@ impl<Config: endpoint::Config> ApplicationSpace<Config> {
             packet_interceptor: context.packet_interceptor,
         };
 
+        // crypto-offload: leave sealing to the TX socket task if possible
+        let deferred = if context.offload_eligible {
+            self.key_set
+                .offload_tx_generation(self.key_set.encryption_phase())
+                .map(|generation| s2n_quic_core::packet::encoding::DeferredSeal { generation })
+        } else {
+            None
+        };
+
         let spin_bit = self.spin_bit;
         let header_key = &self.header_key;
         let (_protected_packet, buffer) =
@@ -245,14 +262,19 @@ impl<Config: endpoint::Config> ApplicationSpace<Config> {
                         packet_number,
                         payload,
                     };
-                    packet.encode_packet(
+                    packet.encode_packet_with(
                         key,
                         header_key,
                         packet_number_encoder,
                         min_packet_len,
                         buffer,
+                        deferred,
                     )
                 })?;
+
+        if deferred.is_some() {
+            context.offload_sealed = true;
+        }
 
         outcome.bytes_progressed +=
             (self.stream_manager.outgoing_bytes_progressed() - bytes_progressed).as_u64() as usize;
@@ -597,9 +619,19 @@ impl<Config: endpoint::Config> ApplicationSpace<Config> {
         path: &path::Path<Config>,
         publisher: &mut Pub,
     ) -> Result<CleartextShort<'a>, ProcessingError> {
+        // crypto-offload: keep the RX stage's connection ID current (no-op unless registered)
+        self.key_set
+            .offload_observe_rx_cid(protected.destination_connection_id());
+
         let largest_acked = self.ack_manager.largest_received_packet_number_acked();
-        let packet = protected
-            .unprotect(&self.header_key, largest_acked)
+        let offloaded = datagram.offload_decrypted;
+        let packet = if offloaded {
+            // the RX socket task already removed header protection and decrypted the packet
+            protected.into_offloaded(self.key_set.tag_len())
+        } else {
+            protected.unprotect(&self.header_key, largest_acked)
+        };
+        let packet = packet
             .inspect_err(|_err| {
                 publisher.on_packet_dropped(event::builder::PacketDropped {
                     reason: event::builder::PacketDropReason::UnprotectFailed {
@@ -612,7 +644,14 @@ impl<Config: endpoint::Config> ApplicationSpace<Config> {
         let packet_number = packet.packet_number;
         let packet_header =
             event::builder::PacketHeader::new(packet.packet_number, publisher.quic_version());
-        let decrypted = self.key_set.decrypt_packet(
+        let pto = datagram.timestamp
+            + path
+                .rtt_estimator
+                .pto_period(1, PacketNumberSpace::ApplicationData);
+        let decrypted = if offloaded {
+            self.key_set.decrypt_offloaded_packet(packet, pto)
+        } else {
+            self.key_set.decrypt_packet(
             packet,
             //= https://www.rfc-editor.org/rfc/rfc9001#section-6.3
             //# For a short period after a key
@@ -625,11 +664,9 @@ impl<Config: endpoint::Config> ApplicationSpace<Config> {
             //# (PTO; see [QUIC-RECOVERY]) after promoting the next set of receive
             //# keys to be current before it creates the subsequent set of packet
             //# protection keys.
-            datagram.timestamp
-                + path
-                    .rtt_estimator
-                    .pto_period(1, PacketNumberSpace::ApplicationData),
-        );
+            pto,
+        )
+        };
         match decrypted {
             Ok((_, Some(generation))) => {
                 publisher.on_key_update(event::builder::KeyUpdate {

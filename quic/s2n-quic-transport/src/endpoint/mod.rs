@@ -570,6 +570,8 @@ impl<Cfg: Config> Endpoint<Cfg> {
             .and_then(PeerId::try_from_bytes);
 
         let mut datagram = DatagramInfo {
+            // crypto-offload: the RX socket task already opened this (short) packet
+            offload_decrypted: header.offload_decrypted,
             timestamp,
             payload_len,
             ecn: header.ecn,

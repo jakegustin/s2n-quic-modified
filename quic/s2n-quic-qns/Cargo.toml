@@ -12,6 +12,8 @@ publish = false
 default = []
 trace = ["s2n-quic-core/branch-tracing", "s2n-quic-core/probe-tracing", "s2n-quic-core/usdt"]
 xdp = ["s2n-quic/unstable-provider-io-xdp", "aya", "aya-log"]
+rustls-openssl = ["s2n-quic/provider-tls-rustls-openssl"]
+rustls-ring = ["s2n-quic/provider-tls-rustls-ring"]
 
 [dependencies]
 aya = { version = "0.14", optional = true }

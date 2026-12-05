@@ -27,7 +27,11 @@ impl Ext for msghdr {
 
         path.with_ancillary_data(ancillary_data);
 
-        let header = datagram::Header { path, ecn };
+        let header = datagram::Header {
+            path,
+            ecn,
+            offload_decrypted: false,
+        };
 
         Some((header, ancillary_data))
     }

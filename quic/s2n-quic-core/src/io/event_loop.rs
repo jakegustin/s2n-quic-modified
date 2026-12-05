@@ -14,6 +14,119 @@ use core::pin::Pin;
 pub mod select;
 use select::Select;
 
+#[cfg(feature = "std")]
+mod loop_stats {
+    use crate::time::Timestamp;
+    use std::time::{Duration, Instant};
+
+    pub struct LoopStats {
+        on: bool,
+        last: Instant,
+        iters: u64,
+        busy: Duration,
+        rx: Duration,
+        by_rx: u64,
+        by_tx: u64,
+        by_timer: u64,
+        by_app: u64,
+    }
+
+    impl LoopStats {
+        pub fn new() -> Self {
+            Self {
+                on: std::env::var("S2N_QUIC_OFFLOAD_STATS")
+                    .ok()
+                    .and_then(|v| v.parse::<u32>().ok())
+                    .unwrap_or(0)
+                    != 0,
+                last: Instant::now(),
+                iters: 0,
+                busy: Duration::ZERO,
+                rx: Duration::ZERO,
+                by_rx: 0,
+                by_tx: 0,
+                by_timer: 0,
+                by_app: 0,
+            }
+        }
+
+        #[inline]
+        pub fn on(&self) -> bool {
+            self.on
+        }
+
+        #[inline]
+        pub fn record(
+            &mut self,
+            wake: Timestamp,
+            mid: Option<Timestamp>,
+            sleep: Timestamp,
+            causes: (bool, bool, bool, bool),
+        ) {
+            if !self.on {
+                return;
+            }
+            self.iters += 1;
+            self.busy += sleep.saturating_duration_since(wake);
+            if let Some(mid) = mid {
+                self.rx += mid.saturating_duration_since(wake);
+            }
+            self.by_rx += causes.0 as u64;
+            self.by_tx += causes.1 as u64;
+            self.by_timer += causes.2 as u64;
+            self.by_app += causes.3 as u64;
+
+            let wall = self.last.elapsed();
+            if wall >= Duration::from_secs(1) {
+                let w = wall.as_nanos() as f64;
+                let n = self.iters as f64;
+                eprintln!(
+                    "crypto-offload endpoint stats: iters={} busy={:.1}% (receive {:.1}%, transmit+rest {:.1}%) \
+                     {:.0}ns/iter wakeups: rx={} tx={} timer={} app={}",
+                    self.iters,
+                    100.0 * self.busy.as_nanos() as f64 / w,
+                    100.0 * self.rx.as_nanos() as f64 / w,
+                    100.0 * (self.busy.saturating_sub(self.rx)).as_nanos() as f64 / w,
+                    self.busy.as_nanos() as f64 / n,
+                    self.by_rx,
+                    self.by_tx,
+                    self.by_timer,
+                    self.by_app,
+                );
+                *self = Self {
+                    on: true,
+                    last: Instant::now(),
+                    ..Self::new()
+                };
+            }
+        }
+    }
+}
+
+#[cfg(not(feature = "std"))]
+mod loop_stats {
+    use crate::time::Timestamp;
+
+    pub struct LoopStats;
+
+    impl LoopStats {
+        pub fn new() -> Self {
+            Self
+        }
+        pub fn on(&self) -> bool {
+            false
+        }
+        pub fn record(
+            &mut self,
+            _wake: Timestamp,
+            _mid: Option<Timestamp>,
+            _sleep: Timestamp,
+            _causes: (bool, bool, bool, bool),
+        ) {
+        }
+    }
+}
+
 pub trait Stats {
     fn publish<P: event::EndpointPublisher>(&mut self, publisher: &mut P);
 }
@@ -69,6 +182,7 @@ where
         );
 
         let mut timer = clock.timer();
+        let mut loop_stats = loop_stats::LoopStats::new();
 
         loop {
             // Poll for RX readiness
@@ -108,6 +222,13 @@ where
                 // The endpoint has shut down; stop the event loop
                 return;
             };
+
+            let causes = (
+                rx_result.is_some(),
+                tx_result.is_some(),
+                timeout_expired,
+                application_wakeup,
+            );
 
             // notify the application that we woke up and why
             let wakeup_timestamp = clock.get_time();
@@ -160,6 +281,8 @@ where
                 }
             }
 
+            let mid = loop_stats.on().then(|| clock.get_time());
+
             // Let the endpoint transmit, if possible
             tx.queue(|queue| {
                 endpoint.transmit(queue, &clock);
@@ -172,6 +295,7 @@ where
             }
 
             let sleep_timestamp = clock.get_time();
+            loop_stats.record(wakeup_timestamp, mid, sleep_timestamp, causes);
             // compute the relative timeout to the current time
             let timeout = timeout.map(|t| t.saturating_duration_since(sleep_timestamp));
             // compute how long it took to process the current iteration

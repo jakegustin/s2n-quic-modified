@@ -74,6 +74,26 @@ macro_rules! key_impl {
                 // no state to persist
                 Self::new(secret)
             }
+
+            /// crypto-offload: seals `in_out` in place and returns the tag. Takes `&self`, so
+            /// one key can be shared by several threads.
+            #[inline]
+            #[cfg(not(feature = "fips"))]
+            pub fn seal_shared(
+                &self,
+                nonce: &[u8; NONCE_LEN],
+                aad: &[u8],
+                in_out: &mut [u8],
+            ) -> crate::aead::Result<[u8; TAG_LEN]> {
+                let nonce = aead::Nonce::assume_unique_for_key(*nonce);
+                let tag = self
+                    .key
+                    .seal_in_place_separate_tag(nonce, aead::Aad::from(aad), in_out)
+                    .map_err(|_| s2n_quic_core::crypto::packet_protection::Error::INTERNAL_ERROR)?;
+                let mut out = [0u8; TAG_LEN];
+                out.copy_from_slice(tag.as_ref());
+                Ok(out)
+            }
         }
 
         impl Zeroize for Key {

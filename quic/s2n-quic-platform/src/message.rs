@@ -74,12 +74,30 @@ impl Drop for Storage {
 }
 
 /// An abstract message that can be sent and received on a network
+/// crypto-offload: per-entry record of which GSO segments hold a deferred (cleartext) packet
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OffloadMeta {
+    /// Bit `i` is set if segment `i` must be sealed before sending (GSO allows at most 64)
+    pub mask: u64,
+    /// Size of each segment; the last one may be shorter
+    pub segment_size: u16,
+}
+
 pub trait Message: 'static + Copy {
     type Handle: path::Handle;
 
     const SUPPORTS_GSO: bool;
     const SUPPORTS_ECN: bool;
     const SUPPORTS_FLOW_LABELS: bool;
+
+    /// crypto-offload: the entry can carry an [`OffloadMeta`]
+    const SUPPORTS_OFFLOAD: bool = false;
+
+    /// crypto-offload: returns the entry's offload metadata, if supported
+    #[inline]
+    fn offload_meta(&mut self) -> Option<&mut OffloadMeta> {
+        None
+    }
 
     /// Allocates `entries` messages, each with `payload_len` bytes
     fn alloc(entries: u32, payload_len: u32, offset: usize) -> Storage;
@@ -177,7 +195,7 @@ mod tests {
             .for_each(|(path, ecn, segment_size, payload_len)| {
                 let mut payload = vec![0u8; payload_len];
                 let rx_message = RxMessage {
-                    header: datagram::Header { path, ecn },
+                    header: datagram::Header { path, ecn, offload_decrypted: false },
                     segment_size,
                     payload: &mut payload,
                 };

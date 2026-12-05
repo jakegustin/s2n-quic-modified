@@ -1,0 +1,13 @@
+# started on Sun Nov  1 17:41:22 2026
+
+
+ Performance counter stats for process id '129257':
+
+    69,101,521,224      cycles                                                      
+    93,195,955,158      instructions              #    1.35  insn per cycle         
+           304,962      cache-misses                                                
+             2,085      context-switches                                            
+                 0      cpu-migrations                                              
+
+       8.001362806 seconds time elapsed
+

@@ -3,6 +3,7 @@ build/
 corpus/
 crashes/
 target/
+/target-*/
 **/*.rs.bk
 Cargo.lock
 *.tar.gz
@@ -13,3 +14,5 @@ dhat-heap.json
 flamegraph.svg
 perf.data*
 *.snap.new
+experiments/crypto-offload/data/*
+experiments/crypto-offload/figures/*

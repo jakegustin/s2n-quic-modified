@@ -12,7 +12,7 @@ exclude = ["corpus.tar.gz"]
 
 [features]
 default = ["std"]
-std = ["futures-channel/std"]
+std = ["futures-channel/std", "s2n-quic-core/std"]
 unstable_resumption = []
 unstable-provider-dc = []
 

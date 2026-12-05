@@ -159,6 +159,7 @@ impl Model {
         // eq implementation which unmaps an ipv6 address into a ipv4 address
         let handle = path::RemoteAddress(handle.unmap());
         let datagram = DatagramInfo {
+            offload_decrypted: false,
             timestamp: self.timestamp,
             payload_len: payload_len as usize,
             ecn: ExplicitCongestionNotification::NotEct,
